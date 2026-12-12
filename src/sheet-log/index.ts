@@ -435,10 +435,15 @@ function registerLogBrowser(): void {
         const header = app.element?.querySelector(".window-header");
         if (!header || header.querySelector(".t20-open-sheet-log")) return;
         const button = document.createElement("button");
-        button.className = "header-control fa-solid fa-magnifying-glass t20-open-sheet-log";
+        button.className = "header-control icon t20-open-sheet-log";
         button.type = "button";
-        button.title = "Buscar e gerenciar registros";
-        button.setAttribute("aria-label", button.title);
+        const label = "Buscar e gerenciar registros";
+        button.dataset["tooltip"] = label;
+        button.setAttribute("aria-label", label);
+        const icon = document.createElement("i");
+        icon.className = "fa-solid fa-magnifying-glass";
+        icon.setAttribute("aria-hidden", "true");
+        button.append(icon);
         button.addEventListener("click", openBrowser);
         header.insertBefore(button, header.querySelector('[data-action="close"]'));
     });
