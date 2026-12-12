@@ -1,5 +1,6 @@
 import type { AutoDamageRequest, AttackRerollRequest, AttackMissNotify, MissCounterRequest } from "./types";
 import { MODULE_ID } from "@/constants";
+import { fragileBonesDamage } from "@/alchemy/rules";
 import { consumeAssassinar, ROLL_ASSASSINAR, type AssassinarPayload } from "@/ataque-furtivo";
 import { getSocket, onSocketReady } from "@/socket";
 import {
@@ -411,7 +412,8 @@ async function handleReroll(req: AttackRerollRequest): Promise<void> {
         rollLabel:      req.rollLabel,
         attackTotal:    newAttackTotal,
         targetDef:      req.targetDef,
-        damageTotal:    ((damageRoll.total ?? 0) + (req.npcExtraDamage ?? 0)) * (req.npcDamageMultiplier ?? 1),
+        damageTotal:    ((damageRoll.total ?? 0) + (req.npcExtraDamage ?? 0)) * (req.npcDamageMultiplier ?? 1)
+            + fragileBonesDamage(canvas?.tokens?.get(req.targetTokenId)?.actor ?? game.actors?.get(req.targetActorId), [damageRoll], req.damageType),
         npcDamageMultiplier: req.npcDamageMultiplier,
         npcExtraDamage: req.npcExtraDamage,
         npcNoCritical: req.npcNoCritical,
@@ -1182,10 +1184,12 @@ function setupCreateChatHook(): void {
             }
             const npcNoCritical = getNpcTraits(targetActor)?.immuneCritical;
             let perTargetDamage = effectiveDamageTotal;
+            let appliedDamageRoll = damageRoll;
             if (npcNoCritical && originalIsCrit && baseDamageFormula) {
                 const uncritical = new Roll(baseDamageFormula);
                 await uncritical.evaluate({ async: true, maximize: damageMaximized });
                 perTargetDamage = uncritical.total ?? 0;
+                appliedDamageRoll = uncritical;
             }
             const npcDamageMultiplier = npcPreparation === "fury" ? 2 : 1;
             const payload: AutoDamageRequest = {
@@ -1201,7 +1205,7 @@ function setupCreateChatHook(): void {
                 rollLabel,
                 attackTotal,
                 targetDef,
-                damageTotal:       (perTargetDamage + npcExtraDamage) * npcDamageMultiplier,
+                damageTotal:       (perTargetDamage + npcExtraDamage) * npcDamageMultiplier + fragileBonesDamage(targetActor, [appliedDamageRoll], damageType),
                 npcExtraDamage,
                 npcNoCritical,
                 npcIgnoreRd: npcTraits?.acid && damageType === "acido",

@@ -147,7 +147,10 @@ export function isWeaponProficient(actor: ProfActor | null | undefined, item: Pr
     const prof = item.system?.proficiencia;
     if (!prof) return true;
     if (getActorWeaponProfs(actor).has(prof)) return true;
-    if (prof === "fogo" && actor.items?.contents.some(i => i.type === "poder" && normalizeName(i.name ?? "").startsWith("tradicao de ayrelynn"))) return true;
+    if (prof === "fogo" && actor.items?.contents.some(i => {
+        const name = normalizeName(i.name ?? "");
+        return i.type === "poder" && (name === "vanguardista" || name.startsWith("tradicao de ayrelynn"));
+    })) return true;
     const wname = normalizeName(item.name ?? "");
     if (customGrantsWeaponProficiency(actor.system?.tracos?.profArmas?.custom, wname)) return true;
     const powerNames = (actor.items?.contents ?? [])

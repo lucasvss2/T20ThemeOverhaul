@@ -28,6 +28,7 @@ import { setupCraftScrollButton } from "./craft";
 import { openIdentifyDialog, playIdentifyAnimation } from "./identify";
 import { MODULE_ID } from "@/constants";
 import { log, warn } from "@/utils/logging";
+import { ALCHEMICAL_POTION, preparePotionInfusion } from "@/alchemy";
 
 const FLAG_KEY = "pocaoPergaminho";
 const TEMP_FLAG_KEY = "pocaoPergaminhoTemp";
@@ -251,6 +252,8 @@ async function handleCast(actor: ActorLike, item: ItemLike): Promise<void> {
     // entra em jogo porque hasManaCost é lido do custo ORIGINAL, que aqui já
     // nasce 0 no clone importado).
     const system = (data["system"] as Record<string, unknown> | undefined) ?? {};
+    const infusion = flag.kind === "pocao" && await preparePotionInfusion(actor as FoundryActor, system);
+    if (flag.kind === "pocao" && !infusion) return;
     const ativacao = (system["ativacao"] as Record<string, unknown> | undefined) ?? {};
     ativacao["custo"] = 0;
     system["ativacao"] = ativacao;
@@ -270,7 +273,7 @@ async function handleCast(actor: ActorLike, item: ItemLike): Promise<void> {
     } // pergaminho: mantém data["effects"] como veio da magia real
 
     const flags = (data["flags"] ?? {}) as Record<string, Record<string, unknown>>;
-    flags[MODULE_ID] = { ...(flags[MODULE_ID] ?? {}), [TEMP_FLAG_KEY]: true };
+    flags[MODULE_ID] = { ...(flags[MODULE_ID] ?? {}), [TEMP_FLAG_KEY]: true, ...(flag.kind === "pocao" ? { [ALCHEMICAL_POTION]: true } : {}) };
     data["flags"] = flags;
 
     let importedId: string | null = null;
@@ -281,8 +284,9 @@ async function handleCast(actor: ActorLike, item: ItemLike): Promise<void> {
     if (!importedId) return;
 
     const spell = resolveRealItem(actor, importedId);
+    let cast: unknown;
     try {
-        await spell?.roll?.({});
+        cast = await spell?.roll?.({});
     } catch (e) {
         warn("pocoes-pergaminhos: falha ao conjurar a magia importada:", e);
     } finally {
@@ -292,7 +296,10 @@ async function handleCast(actor: ActorLike, item: ItemLike): Promise<void> {
         }, CLEANUP_DELAY_MS);
     }
 
-    await consumeOne(actor, item);
+    if (cast) {
+        if (infusion) await infusion.spend();
+        await consumeOne(actor, item);
+    }
 }
 
 // ── Patch Item.prototype.roll (cancela o fluxo nativo do NOSSO item) ───────

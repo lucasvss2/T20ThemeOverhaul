@@ -1,4 +1,5 @@
 import { MODULE_ID } from "@/constants";
+import { fragileBonesDamage } from "@/alchemy/rules";
 import { computeSkillTotal, computeSkillBreakdown } from "@/hidden-test/skills";
 import { getAuraAntimagiaContextForActor } from "@/area-spells/aura-sagrada";
 import { getSocket, onSocketReady } from "@/socket";
@@ -595,6 +596,11 @@ function openUnifiedSpellModal(preReq: SpellResistPreRollRequest): void {
 
     const targetActor = resolveTargetActor(preReq.targetActorUuid, preReq.targetActorId);
     const targetName  = targetActor?.name ?? "Alvo";
+    if (!preReq.isHeal && preReq.damageTotal > 0) {
+        const damageRolls = game.messages?.get(preReq.messageId)?.rolls?.filter(roll => roll.options["type"] === "damage") ?? [];
+        const extra = fragileBonesDamage(targetActor, damageRolls, preReq.damageType);
+        if (extra) preReq = { ...preReq, damageTotal: preReq.damageTotal + extra };
+    }
 
     // ── Seção 1: Resistência ──────────────────────────────────────────────────
 
@@ -607,7 +613,7 @@ function openUnifiedSpellModal(preReq: SpellResistPreRollRequest): void {
     const combatSituBonus = (condEntry?.resistBonusInCombat
         && (game as unknown as { combat?: { started?: boolean } }).combat?.started)
         ? condEntry.resistBonusInCombat : 0;
-    const antiMagic = getNpcTraits(targetActor)?.antimagia && (!preReq.npcPower || preReq.npcPower.magical) ? 5 : 0;
+    const antiMagic = preReq.magical !== false && getNpcTraits(targetActor)?.antimagia && (!preReq.npcPower || preReq.npcPower.magical) ? 5 : 0;
     const baseBonus  = (breakdown?.total ?? 0) + combatSituBonus + antiMagic;
     const automaticFailure = isNecromancyShadow(targetActor);
     const bonusStr   = baseBonus >= 0 ? `+${baseBonus}` : `${baseBonus}`;
@@ -659,7 +665,7 @@ function openUnifiedSpellModal(preReq: SpellResistPreRollRequest): void {
     let resistBodyHtml: string;
 
     if (preReq.isHeal) {
-        resistBodyHtml = `<div class="smf-na-text">Magia de cura — sem teste de resistência.</div>`;
+        resistBodyHtml = `<div class="smf-na-text">Cura — sem teste de resistência.</div>`;
     } else if (!skillKey) {
         const txt = preReq.resistTxt || "Sem resistência";
         resistBodyHtml = `<div class="smf-na-text">${esc(txt)}</div>`;
@@ -702,7 +708,7 @@ function openUnifiedSpellModal(preReq: SpellResistPreRollRequest): void {
                 <span class="smf-resist-outcome">${esc(outcomeHint)}</span>
             </div>
             ${combatSituBonus ? `<div class="smf-cond-note" style="font-size:11px;color:#c8a96e;padding:2px 0;"><i class="fas fa-swords"></i> Alvo em combate: +${combatSituBonus} na resistência já somado (regra da magia).</div>` : ""}
-            ${condEntry?.note ? `<div class="smf-cond-note" style="font-size:11px;color:#9a8e7a;padding:2px 0;">${esc(condEntry.note)}</div>` : ""}
+            ${preReq.itemNote || condEntry?.note ? `<div class="smf-cond-note" style="font-size:11px;color:#9a8e7a;padding:2px 0;">${esc(preReq.itemNote ?? condEntry?.note ?? "")}</div>` : ""}
             ${powersHtml}
             <div id="smf-extra-wrap">
                 <div class="smf-label-sm" style="padding-bottom:4px;">BÔNUS EXTRA (opcional)</div>
@@ -720,7 +726,7 @@ function openUnifiedSpellModal(preReq: SpellResistPreRollRequest): void {
     // ativa cujo caster tem o aprimoramento "Aura Antimagia", mostra uma badge
     // dourada informativa avisando que o re-roll já permitido pelo dialog
     // (botão "Rerolar" após a primeira tentativa) é gratuito por esse motivo.
-    const antimagiaContexts = targetActor
+    const antimagiaContexts = targetActor && preReq.magical !== false
         ? getAuraAntimagiaContextForActor((targetActor as unknown as { id?: string }).id ?? "")
         : [];
     const antimagiaBadgeHtml = antimagiaContexts.length > 0 ? `
@@ -1062,6 +1068,9 @@ function openUnifiedSpellModal(preReq: SpellResistPreRollRequest): void {
                     | (FoundryActor & { toggleStatusEffect?(id: string, o?: Record<string, unknown>): Promise<void> })
                     | null;
                 const { apply, suggest } = resolveSpellConditions(preReq.spellName, passed, onUse, { inCombat, truque });
+                if (preReq.itemConditions) {
+                    apply.splice(0, apply.length, ...preReq.itemConditions.filter(c => c.applyOn === (passed ? "pass" : "fail")));
+                }
                 if (preReq.npcPower) {
                     const ids = passed ? preReq.npcPower.onPass : preReq.npcPower.conditions;
                     apply.splice(0, apply.length, ...(ids ?? []).map(statusId => ({
@@ -1085,6 +1094,7 @@ function openUnifiedSpellModal(preReq: SpellResistPreRollRequest): void {
                 const labels: string[] = [];
                 for (const c of apply) {
                     if (autoAppliedConds.has(c.statusId)) continue;
+                    if (preReq.itemConditions && (tActor as (FoundryActor & { statuses?: Set<string> }) | null)?.statuses?.has(c.statusId)) continue;
                     let rounds = c.rounds;
                     if (c.formula) {
                         const r = new Roll(c.formula);
@@ -1277,6 +1287,7 @@ function openUnifiedSpellModal(preReq: SpellResistPreRollRequest): void {
             };
 
             const renderMagicReactions = (passed: boolean): void => {
+                if (preReq.magical === false) return;
                 const wrap = root.querySelector<HTMLElement>("#smf-magic-reactions");
                 if (!wrap || !targetActor) return;
                 const opts: MagicReactionOption[] = getMagicReactions({
@@ -1652,6 +1663,7 @@ function openUnifiedSpellModal(preReq: SpellResistPreRollRequest): void {
                     root.querySelectorAll<HTMLInputElement>(".smf-cond-grid input:checked").forEach((el) => { el.checked = false; });
                 }
             });
+            if (preReq.autoRoll && powers.length === 0) rollResistBtn?.click();
         },
         rejectClose: false,
     }).finally(() => {

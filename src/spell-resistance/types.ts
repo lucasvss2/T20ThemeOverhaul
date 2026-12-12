@@ -1,4 +1,5 @@
 import type { NpcPower } from "@/npc-combat";
+import type { MappedCondition } from "./conditions-map";
 
 export type ResistSkill = "fort" | "refl" | "vont";
 
@@ -89,6 +90,10 @@ export interface SpellResistPreRollRequest {
      */
     customEffectNames: string[];
     npcPower?: NpcPower;
+    magical?: boolean;
+    autoRoll?: boolean;
+    itemConditions?: MappedCondition[];
+    itemNote?: string;
     npcSourceUuid?: string;
     npcDaze?: boolean;
     /**

@@ -12,6 +12,7 @@
 import { MODULE_ID } from "@/constants";
 import { log, warn } from "@/utils/logging";
 import { norm } from "@/inspiracao/format";
+import { alchemyName } from "@/alchemy/rules";
 
 const ESSENCIA_NAME = "essencia de mana";
 const RECOVER_FORMULA = "1d4";
@@ -70,7 +71,9 @@ async function onEssenciaUse(message: MessageLike): Promise<void> {
     if (debounced(`${actor.id}:${resolved.id}`)) return;
 
     try {
-        const roll = new Roll(RECOVER_FORMULA);
+        const expert = actor.items?.contents?.some(item => item.type === "poder" && alchemyName(item.name ?? "") === "alquimista eximio");
+        const formula = expert ? `${RECOVER_FORMULA} + 1` : RECOVER_FORMULA;
+        const roll = new Roll(formula);
         await roll.evaluate();
         const rolled = roll.total ?? 0;
         const pm = actor.system?.attributes?.pm;
@@ -86,14 +89,14 @@ async function onEssenciaUse(message: MessageLike): Promise<void> {
             content:
                 `<div class="t20-essencia-mana" style="border:1px solid #6aa0c8;border-radius:4px;padding:6px 8px;background:rgba(20,30,45,.35);">` +
                 `<div style="font-weight:bold;color:#6aa0c8;"><i class="fas fa-flask"></i> Essência de Mana — ${esc(actor.name ?? "")}</div>` +
-                `<div style="font-size:12px;color:#cfe0f0;">Recuperou <b>${gained}</b> PM (rolagem ${RECOVER_FORMULA}: ${rolled}). ` +
+                `<div style="font-size:12px;color:#cfe0f0;">Recuperou <b>${gained}</b> PM (rolagem ${formula}: ${rolled}). ` +
                 `PM: ${cur + gained}/${max}.` +
                 (gained < rolled ? ` <span style="color:#9a8e7a;">(limitado pelo máximo)</span>` : "") +
                 `</div></div>`,
             speaker: { alias: actor.name ?? "" } as never,
             rolls: [roll] as never,
         });
-        log(`Essência de Mana: ${actor.name} recuperou ${gained} PM (${RECOVER_FORMULA}=${rolled}).`);
+        log(`Essência de Mana: ${actor.name} recuperou ${gained} PM (${formula}=${rolled}).`);
 
         // O item nativo (`system.rolls`: 1d4 "curapm") já posta SUA PRÓPRIA
         // mensagem com um d4 (sem efeito — não é lida em lugar nenhum) ao ser
