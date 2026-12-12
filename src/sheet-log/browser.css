@@ -4,7 +4,15 @@
 }
 .t20-log-filters label { display: grid; gap: 0.25rem; flex: 1 1 12rem; }
 .t20-log-filters label:first-child { flex-grow: 2; }
-.t20-log-filters input[type="search"] { color-scheme: dark; }
+.t20-dialog .t20-log-filters input[type="search"] {
+    border-color: #a8864c !important;
+    color-scheme: dark;
+}
+.t20-dialog .t20-log-filters input[type="search"]:focus {
+    border-color: #a8864c !important;
+    outline: 2px solid var(--t20-accent-bright) !important;
+    outline-offset: 2px;
+}
 .t20-log-selection label { display: flex; align-items: center; gap: 0.3rem; }
 .t20-log-browser button { width: auto; flex: 0 0 auto; }
 .t20-log-results { max-height: 44vh; min-height: 5rem; overflow-y: auto; }
