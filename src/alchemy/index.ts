@@ -5,6 +5,7 @@ import { log, warn } from "@/utils/logging";
 import { alchemyBonuses, alchemyName, getThrow, hasPower, medicineDice, throwDifficulty, throwRange, throwTargets } from "./rules";
 import type { AlchemyActor, ThrowRule } from "./rules";
 import { chooseThrowArea, distanceTo } from "./placement";
+import { SLIPPERY_AREA_FLAG, slipperyAreaFlag } from "./slippery-area";
 
 type RollPart = [string, string?, string?];
 type RollModel = { type: string; parts: RollPart[] };
@@ -78,7 +79,9 @@ async function prepareThrow(item: Item, actor: Actor, rule: ThrowRule) {
     const range = throwRange(actorRules(actor));
     if (rule.area) {
         const placement = await chooseThrowArea(actor, item.name, rule.area, origin, range);
-        return placement && { scene: placement.scene, template: placement.data, targets: throwTargets(rule, [], placement.inside) };
+        if (!placement) return null;
+        const template = rule.slipperyArea ? { ...placement.data, flags: { [MODULE_ID]: { [SLIPPERY_AREA_FLAG]: slipperyAreaFlag(placement.bounds, placement.elevation) } } } : placement.data;
+        return { scene: placement.scene, template, targets: throwTargets(rule, [], placement.inside) };
     }
     const marked = [...(game.user?.targets ?? [])].filter(token => token.actor);
     const targets = throwTargets(rule, marked, []);
@@ -123,7 +126,7 @@ async function useThrow(item: Item, actor: Actor, rule: ThrowRule, roll: Item["r
     if (use.template) {
         const templates = await use.scene?.createEmbeddedDocuments("MeasuredTemplate", [use.template]);
         const placed = templates?.[0] as MeasuredTemplateDocument | undefined;
-        if (placed && placed.delete && rule.condition?.statusId !== "caido") {
+        if (placed && placed.delete && !rule.slipperyArea) {
             setTimeout(() => { void placed.delete().catch(error => warn(`${item.name}: falha ao limpar o molde`, error)); }, 3_500);
         }
     }

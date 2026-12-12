@@ -13,6 +13,7 @@ export interface ThrowRule {
     area?: string;
     condition?: MappedCondition;
     powder?: boolean;
+    slipperyArea?: boolean;
     gunpowder?: boolean;
     resistanceBonus?: number;
     resistanceAttribute?: string;
@@ -34,7 +35,7 @@ export function getThrow(item: { name: string; type: string; system: Record<stri
     const name = alchemyName(item.name);
     const type = item.system["tipo"];
     if ((type === "potion" || item.system["subtipo"] === "potion") && name === alchemyName(SLIPPERY_GRENADE)) {
-        return { skill: "refl", outcome: "anula", area: "Quadrado de 3m", condition: { statusId: "caido", applyOn: "fail", durKind: "indeterminate" },
+        return { skill: "refl", outcome: "anula", area: "Quadrado de 3m", slipperyArea: true, condition: { statusId: "caido", applyOn: "fail", durKind: "indeterminate" },
             note: "Nas rodadas seguintes, mover-se pela área exige Acrobacia CD 10." };
     }
     if (type !== "alchemy") return null;

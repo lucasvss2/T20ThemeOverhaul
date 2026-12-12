@@ -1,5 +1,6 @@
 import { getTokenCenterPx, tokensInAreaTemplate } from "@/_shared";
 import type { AreaTemplateGeom } from "@/_shared/canvas-geometry";
+import type { SlipperyBounds } from "./slippery-area";
 
 type Point = { x: number; y: number };
 type Pointer = { button?: number; stopPropagation(): void; getLocalPosition?(stage: Stage): Point; data?: { getLocalPosition(stage: Stage): Point } };
@@ -12,7 +13,7 @@ type Preview = {
     draw(): unknown;
     refresh(): unknown;
     destroy(): void;
-    shape?: { contains?(x: number, y: number): boolean };
+    shape?: Partial<SlipperyBounds> & { contains?(x: number, y: number): boolean };
     layer: { preview: { addChild(child: Preview): void; removeChild(child: Preview): void } };
     actorSheet?: { minimize(): void; maximize(): void };
 };
@@ -28,6 +29,8 @@ interface PlacedArea {
     scene: FoundryScene;
     data: Record<string, unknown>;
     inside: FoundryToken[];
+    bounds?: SlipperyBounds;
+    elevation?: number;
 }
 
 let placing = false;
@@ -96,7 +99,10 @@ export async function chooseThrowArea(actor: FoundryActor, name: string, area: s
                         return shape.contains!(center.x - point.x, center.y - point.y);
                     })
                     : tokensInAreaTemplate(geometry);
-                finish({ scene: scene!, data: geometry.toObject(), inside });
+                const bounds = geometry.t === "rect" && shape?.width && shape.height
+                    ? { x: shape.x ?? 0, y: shape.y ?? 0, width: shape.width, height: shape.height }
+                    : undefined;
+                finish({ scene: scene!, data: geometry.toObject(), inside, bounds, elevation: (origin.document as { elevation?: number } | undefined)?.elevation });
             }
             function key(event: KeyboardEvent) {
                 if (event.key !== "Escape") return;

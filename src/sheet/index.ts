@@ -1,5 +1,6 @@
 import { MODULE_ID } from "@/constants";
 import { log } from "@/utils/logging";
+import { displayOrganizedInventoryWeight } from "./inventory-weight";
 import SHEET_STYLES from "./sheet.css?inline";
 
 
@@ -302,6 +303,7 @@ export function setupSheetRedesign(): void {
             root = (htmlArg as Record<string, unknown>)[0] as HTMLElement | undefined;
         if (!(root instanceof HTMLElement)) return;
         enhanceSheet(root);
+        displayOrganizedInventoryWeight(root, app?.actor);
         injectAutoApplyItemButtons(root, app?.actor);
     });
 
