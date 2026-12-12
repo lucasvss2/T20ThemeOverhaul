@@ -20,7 +20,10 @@
  */
 
 import { MODULE_ID } from "@/constants";
+import { isActiveGM } from "@/_shared/gm";
 import { log, warn } from "@/utils/logging";
+import { openLogBrowser } from "./browser";
+import { identifyRecords, removeRecordIds, type LogRecord, type LogResult } from "./records";
 import {
     applyRetention,
     dayKey,
@@ -39,17 +42,7 @@ const SETTING_NPCS = "sheetLog.includeNpcs";
 const SETTING_MAX = "sheetLog.maxEntries";
 /** Máximo de linhas RENDERIZADAS na página (os dados completos ficam no flag). */
 const RENDER_MAX = 300;
-
-// ── Stored record shape (persisted in the page flag) ───────────────────────────
-
-interface LogRecord {
-    ts: number;        // Date.now()
-    user: string;      // who triggered the change
-    origin: string;    // origin phrase ("dano de X", "alteração manual", …)
-    label: string;     // field label ("PV")
-    detail: string;    // "25 → 20 (-5)"
-    delta: number | null;
-}
+const DELETE_REQUESTS = "sheetLogDeleteRequests";
 
 // ── Settings & gating ───────────────────────────────────────────────────────
 
@@ -86,17 +79,6 @@ function isLoggableActor(actor: FoundryActor | null | undefined): boolean {
     return false;
 }
 
-/** Only the lowest-id active GM writes to the journal. */
-function isActiveGM(): boolean {
-    const myId = game.user?.id;
-    if (!myId || !game.user?.isGM) return false;
-    const activeGMs = (game.users?.contents ?? [])
-        .filter((u) => u.isGM && u.active)
-        .map((u) => u.id)
-        .sort();
-    return activeGMs[0] === myId;
-}
-
 function userName(userId: string | undefined): string {
     return (userId ? game.users?.get(userId)?.name : undefined) ?? "Desconhecido";
 }
@@ -110,6 +92,14 @@ function readOrigin(options: Record<string, unknown> | undefined): OriginHint | 
 
 let _journalPromise: Promise<JournalEntry | null> | null = null;
 
+function findLogJournal(): JournalEntry | null {
+    return game.journal?.getName(JOURNAL_NAME) ?? null;
+}
+
+function logPageFlags(page: JournalEntryPage) {
+    return page.flags?.[MODULE_ID] as { actorId?: string; entries?: LogRecord[]; sheetLogDeleteRequests?: Record<string, string[]> } | undefined;
+}
+
 async function getLogJournal(): Promise<JournalEntry | null> {
     if (_journalPromise) {
         const memo = await _journalPromise;
@@ -118,7 +108,7 @@ async function getLogJournal(): Promise<JournalEntry | null> {
         _journalPromise = null;
     }
     _journalPromise = (async () => {
-        const existing = game.journal?.getName(JOURNAL_NAME) ?? null;
+        const existing = findLogJournal();
         if (existing) return existing;
         try {
             const created = await JournalEntry.create({
@@ -160,15 +150,21 @@ async function getActorPage(journal: JournalEntry, actor: FoundryActor): Promise
     }
 }
 
-// Per-actor write queue → serialize appends (combat fires updates rapidly).
+// Both appends and deletions go through the elected GM's per-actor queue.
 const _queues = new Map<string, Promise<void>>();
 
+function enqueueWrite<T>(actorId: string, action: () => Promise<T>): Promise<T> {
+    const result = (_queues.get(actorId) ?? Promise.resolve()).then(action);
+    const completed = result.then(() => undefined, () => undefined);
+    _queues.set(actorId, completed);
+    void completed.then(() => { if (_queues.get(actorId) === completed) _queues.delete(actorId); });
+    return result;
+}
+
 function enqueueAppend(actor: FoundryActor, records: LogRecord[]): void {
-    const prev = _queues.get(actor.id) ?? Promise.resolve();
-    const next = prev.then(() => appendRecords(actor, records)).catch((e) => {
+    void enqueueWrite(actor.id, () => appendRecords(actor, records)).catch((e) => {
         warn(`sheet-log: append falhou — ${String(e)}`);
     });
-    _queues.set(actor.id, next);
 }
 
 async function appendRecords(actor: FoundryActor, records: LogRecord[]): Promise<void> {
@@ -177,7 +173,7 @@ async function appendRecords(actor: FoundryActor, records: LogRecord[]): Promise
     const page = await getActorPage(journal, actor);
     if (!page) return;
 
-    const existing = ((page.flags?.[MODULE_ID] as { entries?: LogRecord[] } | undefined)?.entries) ?? [];
+    const existing = identifyRecords(logPageFlags(page)?.entries ?? []);
     // Retenção: default ILIMITADA (histórico permanente até o GM apagar
     // manualmente); a setting sheetLog.maxEntries pode impor um teto.
     const merged = applyRetention([...records, ...existing], maxEntries());
@@ -187,6 +183,56 @@ async function appendRecords(actor: FoundryActor, records: LogRecord[]): Promise
         [`flags.${MODULE_ID}.entries`]: merged,
         "text.content": renderEntries(merged),
     });
+}
+
+function processDeletionRequests(journal: JournalEntry, page: JournalEntryPage): Promise<void> {
+    const flags = logPageFlags(page);
+    if (!isActiveGM() || !flags?.actorId || !Object.keys(flags.sheetLogDeleteRequests ?? {}).length) return Promise.resolve();
+    return enqueueWrite(flags.actorId, async () => {
+        if (!isActiveGM()) return;
+        const currentPage = game.journal?.get(journal.id)?.pages.get(page.id);
+        if (!currentPage) return;
+        const current = logPageFlags(currentPage);
+        const requests = Object.entries(current?.sheetLogDeleteRequests ?? {});
+        if (!requests.length) return;
+        const ids = new Set(requests.flatMap(([, values]) => Array.isArray(values) ? values : []));
+        const entries = current?.entries ?? [];
+        const remaining = removeRecordIds(entries, ids);
+        const changes: Record<string, unknown> = {};
+        for (const [requestId] of requests) changes[`flags.${MODULE_ID}.${DELETE_REQUESTS}.-=${requestId}`] = null;
+        if (remaining.length !== entries.length) {
+            changes[`flags.${MODULE_ID}.entries`] = remaining;
+            changes["text.content"] = renderEntries(remaining);
+        }
+        await currentPage.update(changes);
+    }).catch(error => { warn("sheet-log: falha ao processar exclusão em lote", error); });
+}
+
+async function requestBatchDeletion(results: readonly LogResult[]): Promise<{ accepted: string[]; failed: number }> {
+    const journal = findLogJournal();
+    if (!game.user?.isGM || !journal) return { accepted: [], failed: results.length };
+    const grouped = new Map<string, LogResult[]>();
+    for (const entry of results) {
+        const group = grouped.get(entry.pageId) ?? [];
+        group.push(entry);
+        grouped.set(entry.pageId, group);
+    }
+    const requestId = randomID();
+    const outcomes = await Promise.all([...grouped].map(async ([pageId, group]) => {
+        const page = journal.pages.get(pageId);
+        if (!page || !logPageFlags(page)?.actorId) return { accepted: [], failed: group.length };
+        try {
+            // Use the Journal's document permissions and server-authenticated update hook.
+            // A Socketlib handler would let a caller request deletion as a GM.
+            await page.update({ [`flags.${MODULE_ID}.${DELETE_REQUESTS}.${requestId}`]: group.map(entry => entry.record.id) });
+            await processDeletionRequests(journal, page);
+            return { accepted: group.map(entry => entry.key), failed: 0 };
+        } catch (error) {
+            warn("sheet-log: falha ao enviar exclusão em lote", error);
+            return { accepted: [], failed: group.length };
+        }
+    }));
+    return { accepted: outcomes.flatMap(group => group.accepted), failed: outcomes.reduce((sum, group) => sum + group.failed, 0) };
 }
 
 // ── Rendering ───────────────────────────────────────────────────────────────
@@ -243,8 +289,7 @@ function renderEntries(records: LogRecord[]): string {
         `<div style="color:${GOLD};font-weight:700;letter-spacing:0.04em;margin-bottom:2px;">` +
         `Histórico de alterações (mais recente no topo · ${records.length} registro(s)${trimmedNote})</div>` +
         `<div style="color:${MUTED};font-size:0.78em;margin-bottom:6px;">` +
-        `Histórico permanente entre sessões — para limpar, use “Manutenção do log” nas configurações do módulo ` +
-        `(ou apague este Diário/página manualmente).</div>`;
+        `Use “Buscar e gerenciar registros” no Diário ou “Manutenção do log” nas configurações do módulo.</div>`;
     return `<div style="font-family:'Signika',sans-serif;">${header}${rows.join("")}</div>`;
 }
 
@@ -254,7 +299,7 @@ function toRecords(entries: ChangeEntry[], user: string, origin: OriginHint | un
     const ts = Date.now();
     const phrase = originPhrase(origin);
     return entries.map((e) => ({
-        ts, user, origin: phrase, label: e.label, detail: e.detail, delta: e.delta,
+        id: randomID(), ts, user, origin: phrase, label: e.label, detail: e.detail, delta: e.delta,
     }));
 }
 
@@ -267,6 +312,7 @@ function logEntries(actor: FoundryActor, entries: ChangeEntry[], user: string, o
 
 export function setupSheetLog(): void {
     registerSettings();
+    registerLogBrowser();
 
     // 1. Snapshot old values BEFORE the write (same options obj reaches updateActor).
     Hooks.on("preUpdateActor", (...args: unknown[]) => {
@@ -363,6 +409,56 @@ export function setupSheetLog(): void {
     log("Sheet-log (auditoria de fichas) instalado.");
 }
 
+function openBrowser(): void {
+    if (!game.user?.isGM) return;
+    const originalId = findLogJournal()?.id;
+    openLogBrowser({
+        pages: () => (findLogJournal()?.pages.contents ?? []).filter(page => logPageFlags(page)?.actorId)
+            .map(page => ({ id: page.id, name: page.name, records: logPageFlags(page)?.entries ?? [] }))
+            .sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
+        isLogDocument: value => {
+            const document = value as { id?: string; parent?: { id?: string } } | undefined;
+            const journalId = findLogJournal()?.id;
+            return (Boolean(journalId) && document?.parent?.id === journalId) || (Boolean(originalId) && document?.id === originalId);
+        },
+        erase: requestBatchDeletion,
+        wipe: openMaintenanceDialog,
+        renderRecord: result => renderRow(result.record),
+    });
+}
+
+function registerLogBrowser(): void {
+    Hooks.on("renderJournalEntrySheet", (...args: unknown[]) => {
+        const app = args[0] as { document?: JournalEntry; element?: HTMLElement };
+        const journal = findLogJournal();
+        if (!game.user?.isGM || !journal || app.document?.id !== journal.id) return;
+        const header = app.element?.querySelector(".window-header");
+        if (!header || header.querySelector(".t20-open-sheet-log")) return;
+        const button = document.createElement("button");
+        button.className = "header-control fa-solid fa-magnifying-glass t20-open-sheet-log";
+        button.type = "button";
+        button.title = "Buscar e gerenciar registros";
+        button.setAttribute("aria-label", button.title);
+        button.addEventListener("click", openBrowser);
+        header.insertBefore(button, header.querySelector('[data-action="close"]'));
+    });
+
+    Hooks.on("updateJournalEntryPage", (...args: unknown[]) => {
+        const page = args[0] as JournalEntryPage & { parent?: JournalEntry };
+        const userId = args[3] as string | undefined;
+        const journal = findLogJournal();
+        if (!journal || journal.id !== page.parent?.id || !userId || !game.users?.get(userId)?.isGM) return;
+        void processDeletionRequests(journal, page);
+    });
+    const resume = () => {
+        if (!isActiveGM()) return;
+        const journal = findLogJournal();
+        if (journal) for (const page of journal.pages.contents) void processDeletionRequests(journal, page);
+    };
+    Hooks.once("ready", resume);
+    Hooks.on("userConnected", resume);
+}
+
 function logActiveEffect(args: unknown[], label: string): void {
     const effect = args[0] as FoundryItemEffect;
     const userId = args[2] as string | undefined;
@@ -412,7 +508,7 @@ function registerSettings(): void {
             game.settings.registerMenu?.(MODULE_ID, "sheetLog.maintenance", {
                 name: "Log de fichas — manutenção",
                 label: "Manutenção do log",
-                hint: "Apagar o histórico de alterações de fichas (todo o Diário). Ação manual e irreversível.",
+                hint: "Buscar e selecionar registros por personagem para exclusão em lote.",
                 icon: "fas fa-scroll",
                 restricted: true,
                 type: MenuType,
@@ -435,7 +531,7 @@ function buildMaintenanceMenuType(): (new () => { render(force?: boolean): unkno
     if (!Base) return null;
     const Cls = class extends Base {
         render(): unknown {
-            openMaintenanceDialog();
+            openBrowser();
             return this;
         }
     };
@@ -445,11 +541,11 @@ function buildMaintenanceMenuType(): (new () => { render(force?: boolean): unkno
 /** Dialog GM de manutenção: apagar todo o log (Diário inteiro). */
 function openMaintenanceDialog(): void {
     if (!game.user?.isGM) return;
-    const journal = game.journal?.getName(JOURNAL_NAME) ?? null;
+    const journal = findLogJournal();
     const pages = journal?.pages?.contents ?? [];
     const totals = pages.map((p) => {
         const n = ((p.flags?.[MODULE_ID] as { entries?: unknown[] } | undefined)?.entries ?? []).length;
-        return `<li>${p.name}: <b>${n}</b> registro(s)</li>`;
+        return `<li>${esc(p.name)}: <b>${n}</b> registro(s)</li>`;
     }).join("");
     const body = journal
         ? `<p>O log atual contém:</p><ul>${totals || "<li>(vazio)</li>"}</ul>
