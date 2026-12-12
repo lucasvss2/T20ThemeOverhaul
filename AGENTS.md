@@ -28,6 +28,16 @@ npm run lint        # eslint src
 
 Run `npm test`. If any test fails, fix the source (not the test) and re-run. Only commit when `npm test` exits 0.
 
+### Aceite de interface — contraste WCAG 2.2 AA
+
+Aplique estes critérios a toda alteração visual do módulo nos temas e estados afetados.
+
+- **Texto comum — no mínimo 4,5:1** contra o fundo efetivo. Inclua rótulos, valores digitados, placeholders, mensagens e texto de botões. **Texto grande — no mínimo 3:1** a partir de 18 pt regular (24 px CSS) ou 14 pt em negrito (aprox. 18,67 px CSS). [WCAG 2.2, critério 1.4.3](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)
+- **Elementos não textuais — no mínimo 3:1** contra as cores adjacentes para ícones, indicações necessárias para identificar controles e seus estados, e partes de gráficos necessárias para entender o conteúdo. Verifique, por exemplo, o indicador de foco personalizado e o marcador de uma opção selecionada. [WCAG 2.2, critério 1.4.11](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
+- **Verificação antes do aceite.** No navegador, meça os pares de cores efetivos nos estados aplicáveis, inclusive foco, hover, campo preenchido e seleção. Com transparências, gradientes ou imagens, use o fundo composto no ponto de menor contraste. Compare com o mínimo sem arredondar para cima. Confirme visualmente que ícones e indicadores aparecem e registre no retorno quais estados foram verificados e o menor contraste medido por categoria.
+
+A escala vai de 1:1 para cores iguais a 21:1 entre preto puro e branco puro. [Definição da razão de contraste no W3C](https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio)
+
 ### Feature → Deploy (mandatory)
 
 **Every completed feature or fix must trigger the full deploy flow below.** There is no "push code only" — shipping code without a release means Foundry users stay on the old version.
