@@ -31,7 +31,7 @@ import { log, warn } from "@/utils/logging";
 import { ALCHEMICAL_POTION, preparePotionInfusion } from "@/alchemy";
 
 const FLAG_KEY = "pocaoPergaminho";
-const TEMP_FLAG_KEY = "pocaoPergaminhoTemp";
+export const TEMP_SPELL_FLAG = "pocaoPergaminhoTemp";
 const CLEANUP_DELAY_MS = 120_000; // 2 min — dá tempo do card/automação processarem antes de apagar o clone
 
 /**
@@ -273,7 +273,7 @@ async function handleCast(actor: ActorLike, item: ItemLike): Promise<void> {
     } // pergaminho: mantém data["effects"] como veio da magia real
 
     const flags = (data["flags"] ?? {}) as Record<string, Record<string, unknown>>;
-    flags[MODULE_ID] = { ...(flags[MODULE_ID] ?? {}), [TEMP_FLAG_KEY]: true, ...(flag.kind === "pocao" ? { [ALCHEMICAL_POTION]: true } : {}) };
+    flags[MODULE_ID] = { ...(flags[MODULE_ID] ?? {}), [TEMP_SPELL_FLAG]: true, ...(flag.kind === "pocao" ? { [ALCHEMICAL_POTION]: true } : {}) };
     data["flags"] = flags;
 
     let importedId: string | null = null;
@@ -346,7 +346,7 @@ function setupRenderHook(): void {
         try {
             const app = args[0] as { item?: ItemLike & { flags?: Record<string, Record<string, unknown> | undefined> }; element?: JQuery | HTMLElement };
             const item = app.item;
-            const isTemp = !!item?.flags?.[MODULE_ID]?.[TEMP_FLAG_KEY];
+            const isTemp = !!item?.flags?.[MODULE_ID]?.[TEMP_SPELL_FLAG];
             if (!isTemp) return;
             const el = ((app.element as { 0?: HTMLElement })?.[0] ?? app.element) as HTMLElement | undefined;
             const checkboxes = el?.querySelectorAll<HTMLInputElement>(".aprimoramentos-list li input[type=checkbox]");

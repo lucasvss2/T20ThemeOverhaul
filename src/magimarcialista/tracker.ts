@@ -181,7 +181,7 @@ function checkbox(form: HTMLElement, key: string, label: string, checked = false
     return input;
 }
 
-export function addChargeControls(item: Item, root: HTMLElement, extraAttack?: boolean): void {
+export function addChargeControls(item: Item, root: HTMLElement, extraAttack?: boolean, source = item): void {
     const actor = item.actor!;
     const form = root.querySelector("form");
     if (!form || form.dataset.magimarcialista) return;
@@ -206,16 +206,19 @@ export function addChargeControls(item: Item, root: HTMLElement, extraAttack?: b
         checkbox(form, "t20Esgrima", "Esgrima Mágica: usar Atuação no lugar de Luta");
     }
     if (!level || !actor.isOwner) return;
-    const spell = classSpell(item);
+    const spell = classSpell(source);
     if (spell) {
-        const active = checkbox(form, "t20ClassSpell", "Conjurar como Magimarcialista", true);
+        const otherSource = checkbox(form, "t20OtherSpellSource", "Conjurar por outra fonte");
         if (level >= 2 && charges.martial && Number(item.system.ativacao?.custo) > 0) {
             const spend = checkbox(form, "t20SpendCharge", `Bravado: gastar 1 carga marcial para reduzir o custo em 1 PM (${charges.martial} disponíveis)`);
-            active.addEventListener("change", () => { spend.disabled = !active.checked; if (spend.disabled) spend.checked = false; });
+            otherSource.addEventListener("change", () => { spend.disabled = otherSource.checked; if (spend.disabled) spend.checked = false; });
         }
     }
     if (isAttack(item) && !spell) {
-        if (!extraAttack) checkbox(form, "t20Aggress", "Ação Agredir (Cadência Magimarcial)", item.type === "arma");
+        if (!extraAttack) {
+            if (item.type === "arma") checkbox(form, "t20NotAggress", "Ataque fora da ação Agredir");
+            else checkbox(form, "t20Aggress", "Ação Agredir (Cadência Magimarcial)");
+        }
         if (level >= 2 && charges.arcane) checkbox(form, "t20SpendCharge", `Bravado: gastar 1 carga arcana para causar +1d6 de dano (${charges.arcane} disponíveis)`);
     }
 }

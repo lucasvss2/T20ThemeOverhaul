@@ -1,6 +1,7 @@
 import { MODULE_ID } from "@/constants";
 import { normalizeCondName as norm } from "@/spell-resistance/index";
 import { isActiveGM } from "@/_shared/gm";
+import { TEMP_SPELL_FLAG } from "@/pocoes-pergaminhos";
 import { warn } from "@/utils/logging";
 import { chargeUse, normalizeCharges, type Charge, type Charges } from "./charges";
 import { addChargeControls, injectTrackerStyles, isMagicPower, refreshPowerPanels, renderPowerItemSheet, renderPowerSummaries, selectedSchools } from "./tracker";
@@ -40,6 +41,7 @@ export interface Item {
     name?: string;
     type?: string;
     actor?: Actor;
+    flags?: Record<string, Record<string, unknown>>;
     sheet?: { render(force: boolean): unknown };
     system: {
         niveis?: number;
@@ -90,7 +92,8 @@ export interface ItemUse {
 }
 export interface Configuration {
     t20Aggress?: boolean;
-    t20ClassSpell?: boolean;
+    t20NotAggress?: boolean;
+    t20OtherSpellSource?: boolean;
     t20SpendCharge?: boolean;
     t20Flanking?: boolean;
     t20Esgrima?: boolean;
@@ -103,7 +106,8 @@ export interface Configuration {
 }
 
 interface UseContext {
-    id?: string;
+    source: Item;
+    rollItem?: Item;
     action: ItemUse;
     gain?: Charge;
     spend?: Charge;
@@ -137,6 +141,7 @@ export function isAttack(item: Item): boolean {
 
 export function classSpell(item: Item): boolean {
     if (item.type !== "magia" || item.system.tipo !== "arc" || !item.actor) return false;
+    if (item.flags?.[MODULE_ID]?.[TEMP_SPELL_FLAG]) return false;
     const level = classLevel(item.actor);
     if (!level || !item.actor.items.contents.some(spell => spell.id === item.id && spell.type === "magia")) return false;
     const schools = selectedSchools(item.actor);
@@ -179,10 +184,11 @@ async function clearEstrelismo(actor: Actor): Promise<void> {
 }
 
 function plan(item: Item, use: UseContext, config?: Configuration) {
-    const actor = item.actor!;
+    const actor = use.source.actor!;
     const level = classLevel(actor);
-    const arcane = !config?.brew && classSpell(item) && (config?.t20ClassSpell ?? true);
-    const aggress = !config?.brew && !use.action.t20ExtraAttack && (config?.t20Aggress ?? item.type === "arma") && isAttack(item);
+    const arcane = !config?.brew && !config?.t20OtherSpellSource && classSpell(use.source);
+    const aggress = !config?.brew && !use.action.t20ExtraAttack && !config?.t20NotAggress
+        && (use.source.type === "arma" || config?.t20Aggress === true) && isAttack(item);
     use.aggress = aggress;
     use.gain = level && arcane ? "arcane" : level && aggress ? "martial" : undefined;
     const desired = config?.t20SpendCharge && level >= 2 && !config.brew
@@ -197,12 +203,27 @@ function plan(item: Item, use: UseContext, config?: Configuration) {
 type DialogApp = { item?: Item; options?: unknown };
 type DialogClass = { create(item: Item, ...args: unknown[]): Promise<Configuration | null> };
 type ItemPrototype = {
+    clone(data?: object, context?: { keepId?: boolean; save?: boolean }): Item | Promise<Item>;
     roll: Item["roll"];
     rollAttack(options: { options?: Configuration }): Promise<unknown>;
     rollDamage(options?: { options?: Configuration }): Promise<unknown>;
 };
 
+function contextFor(item: Item): UseContext | undefined {
+    const context = item.actor && contexts.get(item.actor);
+    return context && (context.source === item || context.rollItem === item) ? context : undefined;
+}
+
 export function patchRolls(proto: ItemPrototype, dialog: DialogClass): void {
+    const nativeClone = proto.clone;
+    proto.clone = function (this: Item, ...args) {
+        const clone = nativeClone.apply(this, args);
+        const context = contextFor(this);
+        // ItemT20 usa um clone efêmero sem id. Vincula só o clone do uso que o criou.
+        if (context?.source === this && !context.rollItem && !(clone instanceof Promise)) context.rollItem = clone;
+        return clone;
+    };
+
     const nativeRoll = proto.roll;
     proto.roll = function (this: Item, action: ItemUse = {}) {
         const actor = this.actor;
@@ -214,7 +235,7 @@ export function patchRolls(proto: ItemPrototype, dialog: DialogClass): void {
             return nativeRoll.call(this, action);
         }
         return runForActor(actor, async () => {
-            const context: UseContext = { id: this.id, action, empowered: false, validAttack: false };
+            const context: UseContext = { source: this, action, empowered: false, validAttack: false };
             plan(this, context);
             contexts.set(actor, context);
             try {
@@ -235,11 +256,11 @@ export function patchRolls(proto: ItemPrototype, dialog: DialogClass): void {
     const nativeCreate = dialog.create.bind(dialog);
     dialog.create = async (item, ...args) => {
         const config = await nativeCreate(item, ...args);
-        const actor = item.actor;
-        const context = actor ? contexts.get(actor) : undefined;
-        if (!config || !context || context.id !== item.id) return config;
-        if (!context.sawDialog && config.t20SpendCharge === undefined && !config.brew && !config.truque && classSpell(item) && classLevel(actor!) >= 2
-            && currentCharges(actor!).martial && Number(item.system.ativacao?.custo) > 1) {
+        const context = contextFor(item);
+        const actor = context?.source.actor;
+        if (!config || !context || !actor) return config;
+        if (!context.sawDialog && config.t20SpendCharge === undefined && !config.t20OtherSpellSource && !config.brew && !config.truque && classSpell(context.source) && classLevel(actor) >= 2
+            && currentCharges(actor).martial && Number(item.system.ativacao?.custo) > 1) {
             config.t20SpendCharge = await confirm("Bravado Magimarcial", "Gastar 1 carga marcial para reduzir o custo da magia em 1 PM?", "Gastar uma carga", "Conjurar sem gastar");
         }
         plan(item, context, config);
@@ -254,8 +275,7 @@ export function patchRolls(proto: ItemPrototype, dialog: DialogClass): void {
     const nativeAttack = proto.rollAttack;
     proto.rollAttack = async function (this: Item, data: { options?: Configuration }) {
         const actor = this.actor;
-        const context = actor ? contexts.get(actor) : undefined;
-        const ownUse = context && context.id === this.id ? context : undefined;
+        const ownUse = contextFor(this);
         const configured = data.options ?? {};
         const restore = attackModifiers(this, configured, ownUse?.empowered, ownUse?.spend === "arcane");
         try {
@@ -263,8 +283,7 @@ export function patchRolls(proto: ItemPrototype, dialog: DialogClass): void {
             if (configured.t20Flanking && actor && this.type === "arma" && hasPower(actor, "taticas de matilha")) {
                 for (const roll of Object.values(this.system.rolled ?? {})) roll.options["t20PackFlank"] = 2;
             }
-            const attack = this.system.rolls?.find(roll => roll.type === "ataque");
-            if (ownUse) ownUse.validAttack = Boolean(attack && this.system.rolled?.[attack.name]);
+            if (ownUse) ownUse.validAttack = (this.system.rolls ?? []).some(roll => roll.type === "ataque" && this.system.rolled?.[roll.name]);
             return result;
         } finally {
             restore();
@@ -273,9 +292,7 @@ export function patchRolls(proto: ItemPrototype, dialog: DialogClass): void {
 
     const nativeDamage = proto.rollDamage;
     proto.rollDamage = async function (this: Item, data?: { options?: Configuration }) {
-        const actor = this.actor;
-        const context = actor ? contexts.get(actor) : undefined;
-        const ownUse = context && context.id === this.id ? context : undefined;
+        const ownUse = contextFor(this);
         const restore = attackModifiers(this, data?.options ?? {}, ownUse?.empowered, ownUse?.spend === "arcane", true);
         try { return await nativeDamage.call(this, data); }
         finally { restore(); }
@@ -311,9 +328,9 @@ export function setupMagimarcialista(): void {
         const { item } = args[0] as DialogApp;
         const root = rootOf(args[1]);
         if (item?.actor && root) {
-            const context = contexts.get(item.actor);
-            if (context?.id === item.id && context) context.sawDialog = true;
-            addChargeControls(item, root, context?.action.t20ExtraAttack);
+            const context = contextFor(item);
+            if (context) context.sawDialog = true;
+            addChargeControls(item, root, context?.action.t20ExtraAttack, context?.source);
         }
     });
     for (const event of ["renderActorSheet", "renderActorSheetT20"]) Hooks.on(event, (...args: unknown[]) => {

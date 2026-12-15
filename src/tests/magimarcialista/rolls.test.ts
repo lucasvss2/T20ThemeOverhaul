@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MODULE_ID } from "@/constants";
+import { TEMP_SPELL_FLAG } from "@/pocoes-pergaminhos";
 import { classSpell, currentCharges, patchRolls, type Actor, type Configuration, type Item, type ItemUse } from "@/magimarcialista";
 import { attackModifiers, castingPatch, didFailTest, faroDefenseBonus, insolenceActive, styleWeapon } from "@/magimarcialista/powers";
 
@@ -84,6 +86,9 @@ describe("Poderes na ficha e no uso nativo", () => {
         const { actor, spell } = fixture();
         expect(castingPatch(actor)).toEqual({ "system.attributes.conjuracao": "car", "system.attributes.pm.atributos.car": true });
         expect(classSpell(spell)).toBe(true);
+        spell.flags = { [MODULE_ID]: { [TEMP_SPELL_FLAG]: true } };
+        expect(classSpell(spell)).toBe(false);
+        delete spell.flags;
         spell.system.circulo = 2;
         expect(classSpell(spell)).toBe(false);
         spell.system.circulo = 1;
@@ -99,8 +104,12 @@ describe("Poderes na ficha e no uso nativo", () => {
         const create = vi.fn(async (_item: Item): Promise<Configuration | null> => null);
         const dialog = { create: (item: Item) => create(item) };
         const native = {
+            // ItemT20 passa keepId no argumento de dados, e Foundry só o lê no contexto.
+            clone(this: Item, _data?: object, context?: { keepId?: boolean }) {
+                return { ...this, id: context?.keepId ? this.id : undefined, system: structuredClone(this.system) };
+            },
             async roll(this: Item, action: ItemUse = {}) {
-                const cloned = { ...this, system: structuredClone(this.system) };
+                const cloned = native.clone.call(this, { keepId: true });
                 const config = action.configureDialog === false ? {} : await dialog.create(cloned);
                 if (!config) return undefined;
                 if (cloned.type === "arma") {
@@ -119,12 +128,26 @@ describe("Poderes na ficha e no uso nativo", () => {
         expect(currentCharges(actor)).toEqual({ martial: 0, arcane: 1 });
         await native.roll.call(weapon, { configureDialog: false, t20ExtraAttack: true });
         expect(currentCharges(actor)).toEqual({ martial: 0, arcane: 1 });
-        create.mockResolvedValueOnce({ t20Aggress: true, t20SpendCharge: true });
+        create.mockResolvedValueOnce({ t20SpendCharge: true });
         await native.roll.call(weapon, {});
         expect(currentCharges(actor)).toEqual({ martial: 1, arcane: 0 });
-        create.mockResolvedValueOnce({ t20ClassSpell: true, t20SpendCharge: true });
+        create.mockResolvedValueOnce({ t20SpendCharge: true });
         expect(await native.roll.call(spell, {})).toEqual({ activation: 2 });
         expect(currentCharges(actor)).toEqual({ martial: 0, arcane: 1 });
         expect(spell.system.ativacao?.custo).toBe(3);
+
+        create.mockResolvedValueOnce({ brew: true });
+        await native.roll.call(spell, {});
+        expect(currentCharges(actor)).toEqual({ martial: 0, arcane: 1 });
+
+        await native.roll.call(spell, { configureDialog: false });
+        await native.roll.call(weapon, { configureDialog: false });
+        expect(currentCharges(actor)).toEqual({ martial: 1, arcane: 2 });
+
+        create.mockResolvedValueOnce({ t20OtherSpellSource: true });
+        await native.roll.call(spell, {});
+        create.mockResolvedValueOnce({ t20NotAggress: true });
+        await native.roll.call(weapon, {});
+        expect(currentCharges(actor)).toEqual({ martial: 1, arcane: 2 });
     });
 });
