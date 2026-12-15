@@ -17,13 +17,16 @@ import { allowsMinorDevotee, CETTE_OBLIGATIONS, isDivineClass } from "@/divindad
 import { hasClass, worshipedMinorDeity } from "@/divindades/minor-runtime";
 import { applyAspirante, ASPIRANTE_ATTRIBUTE_FLAG, buildAspiranteAE, isAspiranteHeroiPoder } from "@/aspirante-heroi";
 import { COMPLICATION_POWER_FLAG, qualifiesForClassComplicationPower } from "./complications";
+import { emptyEquipment, equipmentAccount, equipmentForClass, selectedKit, startingCoins, startingFunds, tibar, type EquipmentDraft } from "./equipment-market";
+import { marketStep, startingEquipmentStep } from "./equipment-step";
+import { applyEquipmentUpgrades, emptyUpgrades, upgradeCost } from "./equipment-upgrades";
+import { finishStartingMoneyRoll } from "./equipment-roll";
 
 export const CREATION_SETTING = "characterCreation";
-export interface CreationSettings { maxBase: number; variedAges: boolean; complications: boolean; attributeMethod: AttributeMethod }
-export const CREATION_DEFAULTS: CreationSettings = { maxBase: 1, variedAges: false, complications: false, attributeMethod: "points" };
+export interface CreationSettings { maxBase: number; variedAges: boolean; complications: boolean; attributeMethod: AttributeMethod; startingMoneyMultiplier: number }
+export const CREATION_DEFAULTS: CreationSettings = { maxBase: 1, variedAges: false, complications: false, attributeMethod: "points", startingMoneyMultiplier: 1 };
 const skills: Option[] = [...T20_SKILLS, { key: "ofic", label: "Ofício" }].map(skill => ({ value: skill.key, label: skill.label }));
 const attributes = ATTRIBUTE_KEYS.map(key => ({ value: key, label: ATTRIBUTES[key] }));
-const initialMoney = [0, 0, 300, 600, 1000, 2000, 3000, 5000, 7000, 10000, 13000, 19000, 27000, 36000, 49000, 66000, 88000, 110000, 150000, 200000, 260000];
 
 export interface CharacterActor extends FoundryActor {
     nivel: number;
@@ -50,7 +53,9 @@ export function canCreateCharacter(): boolean {
 
 export function creationSettings(): CreationSettings {
     const stored = game.settings.get(MODULE_ID, CREATION_SETTING) as Partial<CreationSettings> | undefined;
-    return { ...CREATION_DEFAULTS, ...stored, attributeMethod: stored?.attributeMethod === "rolls" ? "rolls" : "points" };
+    const multiplier = stored?.startingMoneyMultiplier ?? CREATION_DEFAULTS.startingMoneyMultiplier;
+    return { ...CREATION_DEFAULTS, ...stored, attributeMethod: stored?.attributeMethod === "rolls" ? "rolls" : "points",
+        startingMoneyMultiplier: multiplier >= 0 && Number.isSafeInteger(startingFunds(MAX_LEVEL, 0, multiplier)) ? multiplier : CREATION_DEFAULTS.startingMoneyMultiplier };
 }
 
 export async function embedCharacterItems(actor: CharacterActor, items: ItemSource[]): Promise<void> {
@@ -103,7 +108,7 @@ interface Draft {
     complication: string;
     complicationPower: string;
     granted: string[];
-    equipment: string[];
+    equipment: EquipmentDraft;
     image: string;
     token: string;
 }
@@ -111,7 +116,7 @@ interface Draft {
 const initialDraft = (method: AttributeMethod): Draft => ({
     race: "", initial: "", origin: "", deity: "", base: 1, name: "", age: "", traits: zeroAttributes(), attributeSelection: initialAttributeSelection(method), racial: [],
     alternatives: [], classSkills: [], extraSkills: [], versatile: [], versatilePower: "", originBenefits: [], originPowers: [], cosmopolitanPower: "", aspiranteAttribute: "", nativeWynlla: false, adultChoice: false, ageComplications: [], adultPower: "",
-    complication: "", complicationPower: "", granted: [], equipment: [], image: "", token: "",
+    complication: "", complicationPower: "", granted: [], equipment: emptyEquipment(), image: "", token: "",
 });
 
 const matching = (options: Option[], allowed: string[]) => options.filter(option => allowed.includes(option.value));
@@ -154,7 +159,7 @@ function validImage(path: string): boolean {
     return !path || !/^[a-z][a-z\d+.-]*:/i.test(path) || /^https?:\/\//i.test(path);
 }
 
-function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: CreationSettings): Step[] {
+function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: CreationSettings, stock: CatalogEntry[], equipmentKit: () => ReturnType<typeof equipmentForClass>): Step[] {
     const raceOptions = catalog.races();
     const race = () => catalog.entries.get(draft.race)!;
     const klass = () => catalog.entries.get(draft.initial)!;
@@ -287,7 +292,14 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
         } },
         { show: back => originStep(catalog, draft, settings, guaranteedTrained(), general(), band(), back) },
         { show: back => deityStep(catalog, draft, klass(), back) },
-        { show: back => equipmentStep(catalog, draft, klass(), back) },
+        { show: back => {
+            const { slots, defaults } = equipmentKit();
+            return startingEquipmentStep(slots, defaults, draft.equipment, back);
+        } },
+        { show: back => {
+            const { slots, defaults } = equipmentKit();
+            return marketStep(stock, slots, defaults, draft.equipment, draft.base + (band()?.levels ?? 0), settings.startingMoneyMultiplier, back);
+        } },
     ];
 }
 
@@ -384,23 +396,6 @@ function deityStep(catalog: CharacterCatalog, draft: Draft, klass: CatalogEntry,
     });
 }
 
-function equipmentStep(catalog: CharacterCatalog, draft: Draft, klass: CatalogEntry, back: boolean) {
-    const className = normalize(klass.name);
-    const weapons = catalog.list(entry => entry.type === "arma");
-    const simple = weapons.filter(entry => ["", "simples"].includes(entry.system.proficiencia ?? ""));
-    const martial = weapons.filter(entry => entry.system.proficiencia === "marcial");
-    const armor = catalog.list(entry => entry.type === "equipamento" && ["armadura", "armaduraLeve", "armaduraPesada", "lev", "pes", "leve", "pesada"].includes(entry.category));
-    const allowedArmor = armor.filter(entry => HEAVY_CLASSES.has(className) || !/pes/.test(entry.category + entry.system.proficiencia));
-    const slots = [simple.length ? { label: "Arma simples", entries: simple } : null,
-        MARTIAL_CLASSES.has(className) && martial.length ? { label: "Arma marcial", entries: martial } : null,
-        allowedArmor.length && !["arcanista", "lutador"].includes(className) ? { label: "Armadura", entries: allowedArmor } : null].filter((item): item is { label: string; entries: CatalogEntry[] } => Boolean(item));
-    return step({ title: "Criar personagem · Equipamento inicial", back,
-        content: slots.map((slot, i) => select(`gear${i}`, slot.label, entryOptions(slot.entries), draft.equipment[i] || slot.entries[0].uuid, { required: true, search: true })).join("") || "<p>O equipamento inicial pode ser incluído na ficha.</p>",
-        save(data) { draft.equipment = slots.map((_, i) => value(data, `gear${i}`)); },
-        validate() { if (draft.equipment.some(id => !id)) return "Escolha um item em cada categoria de equipamento."; },
-    });
-}
-
 function ageEffect(band: ReturnType<typeof ageBand>): Record<string, unknown>[] {
     if (!band) return [];
     const changes: Array<{ key: string; mode: number; value: string }> = [];
@@ -418,7 +413,10 @@ export async function openCharacterCreator(): Promise<void> {
     ui.notifications.info("Carregando o catálogo do criador de personagens…");
     await catalog.load();
     const draft = initialDraft(settings.attributeMethod);
-    if (!await walk(initialSteps(catalog, draft, settings))) return;
+    const stock = catalog.list(entry => ["arma", "equipamento", "consumivel", "tesouro"].includes(entry.type));
+    const equipmentKit = () => equipmentForClass(stock, catalog.entries.get(draft.initial)!.name,
+        draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!)), catalog.origins.get(draft.origin)!.name);
+    if (!await walk(initialSteps(catalog, draft, settings, stock, equipmentKit))) return;
     const race = catalog.entries.get(draft.race)!;
     const band = settings.variedAges ? ageBand(Number(draft.age), race.name) : undefined;
     const final = draft.base + (band?.levels ?? 0);
@@ -514,7 +512,24 @@ export async function openCharacterCreator(): Promise<void> {
         wynllaSpell = await chooseWynllaSpell(entryOptions(options));
         if (!wynllaSpell) return;
     }
-    const assemble = () => prepareCharacter(catalog, draft, plans, [...ids], increases, band, spellTraditions, spellClasses, spellSchools, wynllaSpell);
+    const { slots, defaults } = equipmentKit();
+    const funds = () => startingFunds(final, draft.equipment.startingRoll?.total ?? 0, settings.startingMoneyMultiplier);
+    const account = () => equipmentAccount(funds(), selectedKit(slots, defaults, draft.equipment), draft.equipment,
+        line => upgradeCost(line.entry, draft.equipment.upgrades.get(line.key) ?? emptyUpgrades()));
+    const assemble = async () => {
+        const selection = account();
+        const assembly = await prepareCharacter(catalog, draft, plans, [...ids], increases, band, spellTraditions, spellClasses, spellSchools, wynllaSpell);
+        assembly.actorSource.system.dinheiro = startingCoins(selection.balance);
+        const equipment = await Promise.all([...selection.kept, ...selection.purchases].map(async line => {
+            const item = await catalog.item(line.entry.uuid);
+            item._id = randomID();
+            item.system.qtd = (Number(item.system.qtd) || 1) * line.quantity;
+            applyEquipmentUpgrades(item, line.entry, draft.equipment.upgrades.get(line.key) ?? emptyUpgrades());
+            return item;
+        }));
+        assembly.grants.push(...equipment);
+        return assembly;
+    };
     const classComplication = Boolean(catalog.entries.get(draft.complication)?.subtype);
     const suspended = classComplication && !qualifiesForClassComplicationPower(plans.get(draft.initial) ?? 0, final);
     const finished = await walk([
@@ -530,6 +545,7 @@ export async function openCharacterCreator(): Promise<void> {
                 <dl class="builder-review-stats">
                     <div><dt>Nível final</dt><dd>${final}</dd></div>
                     <div><dt>Defesa prevista</dt><dd data-predicted-defense>${defense ?? "Indisponível"}</dd></div>
+                    <div><dt>Dinheiro restante</dt><dd>${tibar(account().balance)}</dd></div>
                 </dl>
                 <p>${escapeHtml([...plans].map(([id, count]) => `${catalog.entries.get(id)!.name} ${count}`).join(" · "))}</p>
                 <p>${escapeHtml([...trained].map(key => skills.find(skill => skill.value === key)?.label ?? key).join(", "))}</p>
@@ -545,7 +561,11 @@ export async function openCharacterCreator(): Promise<void> {
         const name = catalog.entries.get(id)!.name;
         return (id === draft.initial || isDivineClass(name)) && !availableDevotion(catalog, draft.deity, race.name, name);
     })) throw new Error("A devoção deixou de estar disponível para uma das classes escolhidas.");
-    const save = async () => persistCharacter(await assemble(), draft, trained);
+    const save = async () => {
+        const persist = async () => persistCharacter(await assemble(), draft, trained);
+        if (final === 1 && draft.equipment.startingRoll) await finishStartingMoneyRoll(draft.equipment.startingRoll.id, persist);
+        else await persist();
+    };
     const attributeRoll = draft.attributeSelection.rolled;
     if (attributeRoll) await finishCreationWithRoll(attributeRoll.id, save);
     else await save();
@@ -555,7 +575,7 @@ interface CharacterAssembly {
     actorSource: {
         items: ItemSource[];
         effects: Record<string, unknown>[];
-        system: { dinheiro: { to: number } } & Record<string, unknown>;
+        system: { dinheiro?: { tp: number; tc: number } } & Record<string, unknown>;
     } & Record<string, unknown>;
     grants: ItemSource[];
     deityItem?: ItemSource;
@@ -577,7 +597,7 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
         Object.assign(item.system, { niveis: count, inicial: id === draft.initial });
         return item;
     }));
-    const equipment = new Set(draft.equipment.filter(Boolean));
+    const equipment = new Set<string>();
     const deserter = ids.some(id => isDesertor(catalog.entries.get(id)!));
     if (deserter) {
         for (const name of ["Brunea", "Escudo Pesado", "Espada Bastarda", "Ração de Viagem"]) {
@@ -633,11 +653,12 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
         ...(draft.token ? { prototypeToken: { texture: { src: draft.token }, actorLink: true } } : { prototypeToken: { actorLink: true } }),
         flags: { [MODULE_ID]: {
             characterCreation: { age: draft.age === "" ? null : Number(draft.age), ageBand: band?.name ?? null, baseLevel: draft.base, origin: draft.origin, ageChoices: draft.ageComplications, nativeWynlla: draft.nativeWynlla,
+                ...([...plans.values()].reduce((total, count) => total + count, 0) === 1 && draft.equipment.startingRoll ? { moneyRollId: draft.equipment.startingRoll.id } : {}),
                 ...(draft.attributeSelection.rolled ? { attributeRollId: draft.attributeSelection.rolled.id } : {}) },
             [CHARACTER_SCHOOLS_FLAG]: spellSchools,
             ...(spellSchools.magimarcialista ? { [MAGIMARCIAL_SCHOOLS_FLAG]: spellSchools.magimarcialista } : {}),
         } },
-        system: { detalhes: { raca: race.name, origem: origin.name, divindade: deity?.name ?? "" }, dinheiro: { to: initialMoney[draft.base] },
+        system: { detalhes: { raca: race.name, origem: origin.name, divindade: deity?.name ?? "" },
             atributos: Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, { base: draft.traits[key] + (band?.attributes?.[key] ?? 0) + (increases[key] ?? 0), racial: Number(race.system.atributos?.[key] ?? 0) + Number(draft.racial.includes(key)) }])),
             tracos: { tamanho: size, profArmas: { value: MARTIAL_CLASSES.has(className) ? ["simples", "marcial"] : ["simples"], ...(deserter ? { custom: "Espada bastarda" } : {}) },
                 profArmaduras: { value: [...new Set([...(HEAVY_CLASSES.has(className) ? ["lev", "pes", "esc"] : ["arcanista", "lutador"].includes(className) ? [] : ["lev"]), ...(deserter ? ["esc"] : [])])] } },
@@ -681,7 +702,6 @@ function predictedDefense(assembly: CharacterAssembly, trained: Set<string>, asp
 }
 
 async function persistCharacter({ actorSource, grants, deityItem }: CharacterAssembly, draft: Draft, trained: Set<string>): Promise<void> {
-    if (draft.base === 1) actorSource.system.dinheiro.to = (await new Roll("4d6").evaluate()).total ?? 0;
     const actor = await actorClass().create(actorSource);
     if (!actor) throw new Error("O Foundry não criou a ficha.");
     try {

@@ -60,6 +60,7 @@ export interface StepOptions {
     title: string;
     content: string;
     confirm?: string;
+    width?: number;
     back?: boolean;
     close?: string;
     setup?: (root: HTMLElement) => void | (() => void);
@@ -78,7 +79,7 @@ export async function step(options: StepOptions): Promise<"next" | "back" | "clo
         void DialogV2.wait({
             classes: ["t20-character-builder"],
             window: { title: options.title, resizable: true },
-            position: { width: Math.min(window.innerWidth - 20, 660) },
+            position: { width: Math.min(window.innerWidth - 20, options.width ?? 660) },
             content: `<section class="builder-body">${options.content}<p class="builder-error" role="alert" hidden></p>
                 <nav class="builder-actions" aria-label="Ações da etapa">
                     ${options.back ? '<button type="button" data-builder-action="back">Voltar</button>' : ""}

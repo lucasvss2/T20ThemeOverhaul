@@ -56,6 +56,70 @@ button.t20-sheet-level-pending:focus-visible {
     padding-inline-start: 2rem;
 }
 .t20-character-builder .builder-card-picker { display: grid; gap: .55rem; min-width: 0; }
+.t20-character-builder .builder-market,
+.t20-character-builder .builder-gear-slot[open] { display: grid; gap: .65rem; min-width: 0; }
+.t20-character-builder :is(.builder-gear-slot, .builder-market-bag, .builder-market-catalog) {
+    border: 1px solid var(--builder-border);
+    border-radius: .4rem;
+    background: var(--builder-field);
+}
+.t20-character-builder :is(.builder-gear-slot, .builder-market-bag) summary {
+    padding: .55rem .7rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+.t20-character-builder :is(.builder-gear-slot, .builder-market-bag) summary:hover { background: #433523; }
+.t20-character-builder :is(summary, .builder-market-catalog):focus-visible { outline: 2px solid var(--builder-accent); outline-offset: 2px; }
+.t20-character-builder .builder-gear-slot > .builder-card-picker { padding: .55rem; }
+.t20-character-builder .builder-gear-slot summary span { display: inline-block; margin-inline-start: .6rem; color: var(--builder-muted); font-weight: 400; }
+.t20-character-builder .builder-market-wallet {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: .45rem;
+}
+.t20-character-builder .builder-market-wallet > div {
+    display: grid;
+    gap: .2rem;
+    padding: .5rem;
+    border: 1px solid var(--builder-border);
+    border-radius: .35rem;
+    background: var(--builder-field);
+    overflow-wrap: anywhere;
+}
+.t20-character-builder .builder-market-wallet output { color: var(--builder-accent); font-weight: 700; }
+.t20-character-builder .builder-market small { display: block; color: var(--builder-muted); line-height: 1.25; }
+.t20-character-builder :is(.builder-market-categories, .builder-market-line-actions, .builder-market-pages) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .35rem;
+}
+.application.t20-character-builder .builder-body .builder-market-categories > button[aria-pressed="true"] {
+    color: var(--builder-field);
+    background: var(--builder-accent);
+    border-color: var(--builder-accent);
+    transition: none;
+}
+.t20-character-builder .builder-market-categories button { min-height: 1.85rem; font-size: .87rem; }
+.t20-character-builder .builder-market-filters { display: grid; gap: .6rem; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.t20-character-builder .builder-market-filters select { width: 100%; min-width: 0; }
+.t20-character-builder .builder-market-catalog { overflow: auto; max-height: min(39dvh, 24rem); }
+.t20-character-builder .builder-market-catalog table { width: 100%; margin: 0; background: var(--builder-field); color: var(--builder-text); border-collapse: collapse; }
+.t20-character-builder .builder-market-catalog thead { position: sticky; top: 0; background: var(--builder-bg); color: var(--builder-text); text-shadow: none; }
+.t20-character-builder .builder-market-catalog :is(td, th) { padding: .42rem .55rem; text-align: start; }
+.t20-character-builder .builder-market-catalog :is(td, th):nth-child(n+2) { white-space: nowrap; text-align: end; }
+.t20-character-builder .builder-market-catalog tbody tr { background: var(--builder-field); border-top: 1px solid var(--builder-border); }
+.t20-character-builder .builder-market-catalog tbody tr:hover { background: #433523; }
+.t20-character-builder .builder-market-pages { justify-content: space-between; }
+.t20-character-builder .builder-market-bag ul { margin: 0; padding: 0 .65rem; max-height: min(32dvh, 16rem); overflow: auto; }
+.t20-character-builder .builder-market-bag li { display: flex; justify-content: space-between; align-items: center; gap: .55rem; padding-block: .4rem; border-top: 1px solid var(--builder-border); }
+.t20-character-builder .builder-market-line-actions { justify-content: flex-end; }
+.t20-character-builder .builder-market button:disabled { opacity: .55; cursor: default; }
+@media (max-width: 540px) {
+    .t20-character-builder .builder-market-wallet { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .t20-character-builder .builder-market-catalog :is(td, th) { padding-inline: .3rem; }
+    .t20-character-builder .builder-market-catalog button { padding-inline: .3rem; }
+}
 .t20-character-builder .builder-card-toolbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;

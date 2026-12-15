@@ -52,7 +52,7 @@ interface ItemPack {
     getIndex(options: { fields: string[] }): Promise<{ contents: PackIndex[] }>;
 }
 
-const fields = ["type", "system.tipo", "system.subtipo", "system.source", "system.pericias", "system.pvPorNivel", "system.pmPorNivel", "system.niveis", "system.circulo", "system.escola", "system.atributos", "system.atributosDinamicos", "system.grants", "system.proficiencia", "system.propriedades", "system.preco", "system.description.value", `flags.${MODULE_ID}.divindade`];
+const fields = ["type", "system.tipo", "system.subtipo", "system.source", "system.pericias", "system.pvPorNivel", "system.pmPorNivel", "system.niveis", "system.circulo", "system.escola", "system.atributos", "system.atributosDinamicos", "system.grants", "system.proficiencia", "system.propriedades", "system.preco", "system.espacos", "system.alcance", "system.rolls", "system.qtd", "system.upgrades", "system.description.value", `flags.${MODULE_ID}.divindade`];
 const relevant = new Set(["race", "classe", "origem", "poder", "magia", "arma", "equipamento", "consumivel", "tesouro"]);
 export const CUSTOM_ORIGIN = "builder:personalizada";
 const BESTIARY_VAMPIRE = `Compendium.${MODULE_ID}.racas-bestiario.Item.32f40e123f4e2882`;
