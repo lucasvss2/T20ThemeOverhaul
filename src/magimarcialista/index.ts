@@ -3,7 +3,7 @@ import { normalizeCondName as norm } from "@/spell-resistance/index";
 import { isActiveGM } from "@/_shared/gm";
 import { warn } from "@/utils/logging";
 import { chargeUse, normalizeCharges, type Charge, type Charges } from "./charges";
-import { addChargeControls, configureSchools, injectTrackerStyles, isMagicPower, renderChargeTracker, selectedSchools } from "./tracker";
+import { addChargeControls, injectTrackerStyles, isMagicPower, refreshPowerPanels, renderPowerItemSheet, renderPowerSummaries, selectedSchools } from "./tracker";
 import { attackModifiers, castingPatch, confirm, filterLegacyEffects, offerBite, setupFlorianPowers } from "./powers";
 
 export const CHARGES_FLAG = "magimarcialistaCargas";
@@ -40,6 +40,7 @@ export interface Item {
     name?: string;
     type?: string;
     actor?: Actor;
+    sheet?: { render(force: boolean): unknown };
     system: {
         niveis?: number;
         rolls?: RollPart[];
@@ -316,16 +317,24 @@ export function setupMagimarcialista(): void {
         }
     });
     for (const event of ["renderActorSheet", "renderActorSheetT20"]) Hooks.on(event, (...args: unknown[]) => {
-        const { actor } = args[0] as { actor?: Actor };
+        const sheet = args[0] as { actor?: Actor };
         const root = rootOf(args[1]);
-        if (actor && root) renderChargeTracker(actor, root);
+        if (sheet.actor && root) renderPowerSummaries(sheet, sheet.actor, root);
+    });
+    Hooks.on("renderItemSheet", (...args: unknown[]) => {
+        const { item } = args[0] as { item?: Item };
+        const root = rootOf(args[1]);
+        if (item && root) renderPowerItemSheet(item, root);
+    });
+    Hooks.on("updateActor", (...args: unknown[]) => {
+        refreshPowerPanels(args[0] as Actor);
     });
     Hooks.on("deleteCombat", (...args: unknown[]) => resetScene(args[0] as Parameters<typeof resetScene>[0]));
     Hooks.on("createItem", (...args: unknown[]) => {
         const item = args[0] as Item;
         if (args[2] !== game.user?.id || !item.actor?.isOwner) return;
         if (isMagicPower(item)) {
-            configureSchools(item.actor);
+            if (classLevel(item.actor) && selectedSchools(item.actor).length !== 3) item.sheet?.render(true);
             void syncActorRules(item.actor).catch(error => warn("Magimarcialista: conjuração", error));
         } else if (item.type === "poder" && norm(item.name ?? "") === "teimoso") {
             void syncTeimoso(item).catch(error => warn("Teimoso: descrição", error));

@@ -1,5 +1,4 @@
 import { MODULE_ID } from "@/constants";
-import { escHtml } from "@/_shared/html";
 import { normalizeCondName as norm } from "@/spell-resistance/index";
 import { warn } from "@/utils/logging";
 import { changeCharge, classLevel, classSpell, currentCharges, hasPower, isAttack, maxCharges, runForActor, type Actor, type Item } from "./index";
@@ -8,7 +7,9 @@ import TRACKER_STYLES from "./tracker.css?inline";
 
 export const SCHOOLS_FLAG = "magimarcialistaEscolas";
 const SCHOOLS = { abj: "Abjuração", adv: "Adivinhação", con: "Convocação", enc: "Encantamento", evo: "Evocação", ilu: "Ilusão", nec: "Necromancia", tra: "Transmutação" };
-const schoolDialogs = new WeakSet<Actor>();
+const boundRows = new WeakSet<HTMLElement>();
+const sheetRows = new WeakMap<object, HTMLElement[]>();
+const panelActors = new WeakMap<HTMLElement, Actor>();
 
 export function injectTrackerStyles(): void {
     const id = "t20-magimarcialista-styles";
@@ -29,59 +30,143 @@ export function isMagicPower(item: Item): boolean {
         || (norm(item.name ?? "") === "magias" && norm(item.system.subtipo ?? "") === "magimarcialista"));
 }
 
-export function configureSchools(actor: Actor): void {
-    if (!actor.isOwner || selectedSchools(actor).length === 3 || schoolDialogs.has(actor)) return;
-    schoolDialogs.add(actor);
-    const schools = Object.entries(SCHOOLS).map(([key, label]) => `<label><input type="checkbox" name="school" value="${key}"> ${label}</label>`);
-    new Dialog({
-        title: "Escolas do Magimarcialista",
-        content: `<p>Escolha três escolas. A escolha é permanente.</p><form class="t20-magimarcial-schools">${schools.join("")}</form>`,
-        buttons: { save: { label: "Salvar escolas", callback: (html: unknown) => {
-            const root = html instanceof HTMLElement ? html : (html as { 0?: HTMLElement })?.[0];
-            const choices = Array.from(root?.querySelectorAll<HTMLInputElement>('[name="school"]:checked') ?? [], input => input.value);
-            if (choices.length !== 3) {
-                ui.notifications.warn("Escolha exatamente três escolas de magia.");
-                schoolDialogs.delete(actor);
-                queueMicrotask(() => configureSchools(actor));
-                return;
-            }
-            void runForActor(actor, async () => {
-                if (selectedSchools(actor).length === 3 || !actor.items.contents.some(isMagicPower)) return;
-                await actor.update({ [`flags.${MODULE_ID}.${SCHOOLS_FLAG}`]: choices });
-            }).catch(error => warn("Magimarcialista: escolha de escolas", error));
-        } } },
-        close: () => { schoolDialogs.delete(actor); },
-    }, { classes: ["t20-dialog", "t20-magimarcial-choice-dialog"], width: 470 }).render(true);
+type PowerPanel = "schools" | "charges";
+
+function powerPanel(item: Item): PowerPanel | undefined {
+    if (isMagicPower(item)) return "schools";
+    if (item.type === "poder" && norm(item.name ?? "") === "cadencia magimarcial") return "charges";
+    return undefined;
 }
 
-export function renderChargeTracker(actor: Actor, root: HTMLElement): void {
-    if (!classLevel(actor) || root.querySelector(".t20-magimarcial-tracker")) return;
-    const header = root.querySelector(".sheet-header, header.actor-header");
-    if (!header) return;
-    const section = document.createElement("section");
-    section.className = "t20-magimarcial-tracker";
-    section.setAttribute("aria-label", "Cargas do Magimarcialista");
+function updatePowerPanel(actor: Actor, section: HTMLElement): void {
+    const schoolList = section.querySelector<HTMLElement>("[data-school-list]");
+    if (schoolList) {
+        const schools = selectedSchools(actor).map(value => SCHOOLS[value as keyof typeof SCHOOLS]);
+        const chosen = schools.length === 3;
+        schoolList.textContent = chosen ? `Escolas: ${schools.join(", ")}` : "Escolha três escolas de magia.";
+        section.querySelector<HTMLElement>("[data-school-picker]")?.toggleAttribute("hidden", chosen);
+        return;
+    }
     const charges = currentCharges(actor);
     const max = maxCharges(actor);
+    for (const kind of ["martial", "arcane"] as const) {
+        const balance = section.querySelector(`[data-balance="${kind}"]`);
+        if (balance) balance.textContent = `${charges[kind]} / ${max}`;
+        for (const button of section.querySelectorAll<HTMLButtonElement>(`[data-charge="${kind}"]`)) {
+            button.disabled = button.dataset.delta === "-1" ? charges[kind] === 0 : charges[kind] === max;
+        }
+    }
+}
+
+function chargeControls(actor: Actor): string {
     const row = (kind: "martial" | "arcane", label: string) => `<div class="t20-magimarcial-charge">
-        <span>Carga ${label} <output>${charges[kind]} / ${max}</output></span>
-        ${actor.isOwner ? `<button type="button" data-charge="${kind}" data-delta="-1" aria-label="Remover carga ${label}" ${charges[kind] === 0 ? "disabled" : ""}>−</button>
-        <button type="button" data-charge="${kind}" data-delta="1" aria-label="Adicionar carga ${label}" ${charges[kind] === max ? "disabled" : ""}>+</button>` : ""}
+        <span>Carga ${label} <output data-balance="${kind}"></output></span>
+        ${actor.isOwner ? `<button type="button" data-charge="${kind}" data-delta="-1" aria-label="Remover carga ${label}">−</button>
+        <button type="button" data-charge="${kind}" data-delta="1" aria-label="Adicionar carga ${label}">+</button>` : ""}
     </div>`;
-    const schools = selectedSchools(actor).map(value => SCHOOLS[value as keyof typeof SCHOOLS]).filter(Boolean);
-    const schoolDisplay = schools.length ? `<span>Escolas: ${escHtml(schools.join(", "))}</span>`
-        : actor.isOwner && actor.items.contents.some(isMagicPower) ? '<button type="button" data-schools>Escolher escolas</button>' : "";
-    section.innerHTML = `<div class="t20-magimarcial-balances">${row("martial", "marcial")}${row("arcane", "arcana")}
-        ${actor.isOwner ? '<button type="button" data-scene-reset>Encerrar cena</button>' : ""}${schoolDisplay}</div>`;
-    section.querySelectorAll<HTMLButtonElement>("[data-charge]").forEach(button => button.addEventListener("click", () => {
-        void changeCharge(actor, button.dataset.charge as "martial" | "arcane", Number(button.dataset.delta))
-            .catch(error => warn("Magimarcialista: ajustar carga", error));
-    }));
-    section.querySelector("[data-scene-reset]")?.addEventListener("click", () => {
-        void changeCharge(actor).catch(error => warn("Magimarcialista: encerrar cena", error));
+    return `${row("martial", "marcial")}${row("arcane", "arcana")}
+        ${actor.isOwner ? '<button type="button" data-scene-reset>Encerrar cena</button>' : ""}`;
+}
+
+function schoolControls(actor: Actor): string {
+    const options = Object.entries(SCHOOLS).map(([key, label]) => `<label><input type="checkbox" value="${key}"> ${label}</label>`);
+    return `<span data-school-list aria-live="polite"></span>${actor.isOwner ? `
+        <fieldset data-school-picker>
+            <legend>Escolher escolas</legend>
+            <div class="t20-magimarcial-schools">${options.join("")}</div>
+            <div class="t20-magimarcial-school-actions">
+                <span>A escolha é permanente.</span>
+                <button type="button" data-save-schools disabled>Salvar escolas</button>
+            </div>
+        </fieldset>` : ""}`;
+}
+
+function bindSchoolPicker(actor: Actor, panel: HTMLElement): void {
+    const button = panel.querySelector<HTMLButtonElement>("[data-save-schools]");
+    if (!button) return;
+    const inputs = [...panel.querySelectorAll<HTMLInputElement>("[data-school-picker] input")];
+    const choices = () => inputs.filter(input => input.checked).map(input => input.value);
+    const syncSelection = () => {
+        const complete = choices().length === 3;
+        for (const input of inputs) input.disabled = complete && !input.checked;
+        button.disabled = !complete;
+    };
+    panel.addEventListener("change", event => {
+        event.stopPropagation();
+        syncSelection();
     });
-    section.querySelector("[data-schools]")?.addEventListener("click", () => configureSchools(actor));
-    header.after(section);
+    button.addEventListener("click", event => {
+        event.stopPropagation();
+        const selected = choices();
+        if (selected.length !== 3) return;
+        button.disabled = true;
+        void runForActor(actor, async () => {
+            if (!actor.isOwner || selectedSchools(actor).length === 3 || !actor.items.contents.some(isMagicPower)) return;
+            await actor.update({ [`flags.${MODULE_ID}.${SCHOOLS_FLAG}`]: selected });
+        }).catch(error => warn("Magimarcialista: escolha de escolas", error)).finally(syncSelection);
+    });
+}
+
+function mountPowerPanel(actor: Actor, host: HTMLElement, panel: PowerPanel): void {
+    if (host.querySelector(":scope > .t20-magimarcial-tracker")) return;
+    const section = document.createElement("section");
+    section.className = "t20-magimarcial-tracker";
+    if (panel === "charges") section.classList.add("t20-magimarcial-balances");
+    section.setAttribute("aria-label", panel === "schools" ? "Escolas do Magimarcialista" : "Cargas do Magimarcialista");
+    section.innerHTML = panel === "schools" ? schoolControls(actor) : chargeControls(actor);
+    panelActors.set(section, actor);
+    updatePowerPanel(actor, section);
+    if (panel === "schools") bindSchoolPicker(actor, section);
+    else section.addEventListener("click", event => {
+        const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-charge], button[data-scene-reset]");
+        if (!button) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const kind = button.dataset.charge as "martial" | "arcane" | undefined;
+        void changeCharge(actor, kind, Number(button.dataset.delta ?? 0))
+            .catch(error => warn("Magimarcialista: atualizar cargas", error));
+    });
+    host.prepend(section);
+}
+
+export function renderPowerSummaries(sheet: object, actor: Actor, root: HTMLElement): void {
+    if (!classLevel(actor)) return;
+    const previous = sheetRows.get(sheet) ?? [];
+    const expanded = new Set(previous.filter(row => row.classList.contains("expanded")).map(row => row.dataset.itemId));
+    const panels = new Map(actor.items.contents.flatMap(item => {
+        const panel = powerPanel(item);
+        return item.id && panel ? [[item.id, panel] as const] : [];
+    }));
+    const rows = [...root.querySelectorAll<HTMLElement>(".item[data-item-id]")].filter(row => panels.has(row.dataset.itemId ?? ""));
+    sheetRows.set(sheet, rows);
+    for (const row of rows) {
+        if (boundRows.has(row)) continue;
+        boundRows.add(row);
+        const panel = panels.get(row.dataset.itemId!)!;
+        const mount = () => {
+            const summary = row.querySelector<HTMLElement>(":scope > .item-summary");
+            if (summary) mountPowerPanel(actor, summary, panel);
+        };
+        // Tormenta20 insere e remove a descrição só quando o jogador a expande ou recolhe.
+        new MutationObserver(mount).observe(row, { childList: true });
+        mount();
+        if (expanded.has(row.dataset.itemId) && !row.classList.contains("expanded")) {
+            row.querySelector<HTMLElement>(".item-name > label")?.click();
+        }
+    }
+}
+
+export function renderPowerItemSheet(item: Item, root: HTMLElement): void {
+    const actor = item.actor;
+    const panel = powerPanel(item);
+    const description = panel && root.querySelector<HTMLElement>('.tab[data-tab="description"] > .item-description');
+    if (actor && classLevel(actor) && panel && description) mountPowerPanel(actor, description, panel);
+}
+
+export function refreshPowerPanels(actor: Actor): void {
+    for (const section of document.querySelectorAll<HTMLElement>(".t20-magimarcial-tracker")) {
+        if (panelActors.get(section)?.uuid === actor.uuid) updatePowerPanel(actor, section);
+    }
 }
 
 function checkbox(form: HTMLElement, key: string, label: string, checked = false): HTMLInputElement {

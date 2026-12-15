@@ -1,6 +1,6 @@
 .t20-magimarcial-tracker {
     flex: 0 0 auto;
-    margin: 4px 0;
+    margin: 0 0 8px;
     padding: 8px;
     border: 1px solid #b19767;
     border-radius: 4px;
@@ -24,19 +24,58 @@
 }
 .t20-magimarcial-tracker button:enabled:hover { background: #5d4028 !important; }
 .t20-magimarcial-tracker button:disabled { opacity: 0.55; }
-.t20-magimarcial-tracker button:focus-visible {
+.t20-magimarcial-tracker :is(button, input):focus-visible {
     outline: 2px solid #ffe6a8 !important;
     outline-offset: 2px;
 }
-.t20-dialog .t20-magimarcial-use, .t20-dialog .t20-magimarcial-schools label {
+.t20-magimarcial-tracker fieldset {
+    min-width: 0;
+    margin: 6px 0 0;
+    padding: 8px;
+    border: 1px solid #b19767;
+}
+.t20-magimarcial-tracker fieldset[hidden] { display: none !important; }
+.t20-magimarcial-schools {
+    display: grid;
+    gap: 6px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+}
+.t20-magimarcial-tracker legend, .t20-magimarcial-tracker .t20-magimarcial-schools label { color: #f5e8d1 !important; }
+.t20-magimarcial-schools label, .t20-magimarcial-school-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.t20-magimarcial-school-actions { flex-wrap: wrap; justify-content: space-between; margin-top: 8px; }
+.t20-magimarcial-tracker .t20-magimarcial-schools input[type="checkbox"] {
+    appearance: none !important;
+    display: grid;
+    place-content: center;
+    flex: 0 0 16px;
+    width: 16px !important;
+    height: 16px !important;
+    margin: 0;
+    border: 2px solid #dec38b !important;
+    border-radius: 3px;
+    background: #241c15 !important;
+}
+.t20-magimarcial-tracker .t20-magimarcial-schools input[type="checkbox"]:disabled { opacity: 0.55; }
+.t20-magimarcial-tracker .t20-magimarcial-schools input[type="checkbox"]::before { content: none !important; }
+.t20-magimarcial-tracker .t20-magimarcial-schools input[type="checkbox"]:checked::after {
+    content: "";
+    width: 5px;
+    height: 9px;
+    border: solid #ffe6a8;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg) translate(-1px, -1px);
+}
+.t20-dialog .t20-magimarcial-use {
     display: flex;
     align-items: center;
     gap: 8px;
     color: #f5e8d1 !important;
 }
-.t20-dialog .t20-magimarcial-schools { display: grid; gap: 6px; grid-template-columns: repeat(2, 1fr); }
-.t20-dialog .t20-magimarcial-use input[type="checkbox"],
-.t20-dialog .t20-magimarcial-schools input[type="checkbox"] { border-color: #b19767 !important; }
+.t20-dialog .t20-magimarcial-use input[type="checkbox"] { border-color: #b19767 !important; }
 :is(.window-app, .application).tormenta20.t20-dialog.ability-use-form .t20-magimarcial-use input[type="number"] {
     min-width: 4em;
     max-width: 6em;
@@ -45,5 +84,4 @@
 .t20-dialog.t20-magimarcial-choice-dialog .dialog-buttons > button,
 .t20-dialog.t20-magimarcial-choice-dialog .dialog-buttons > button:hover { border-color: #dec38b !important; }
 .t20-dialog.t20-magimarcial-choice-dialog .dialog-buttons > button:focus-visible,
-.t20-dialog .t20-magimarcial-use input:focus-visible,
-.t20-dialog .t20-magimarcial-schools input:focus-visible { outline: 2px solid #ffe6a8 !important; outline-offset: 2px; }
+.t20-dialog .t20-magimarcial-use input:focus-visible { outline: 2px solid #ffe6a8 !important; outline-offset: 2px; }
