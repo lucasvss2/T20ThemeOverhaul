@@ -188,6 +188,12 @@ export class CharacterCatalog {
         const deserter = makeEntry("atlas:desertor", "Desertor da Supremacia", "Supremacia Purista", "origem", "Atlas de Arton, p. 473", "Treino em Guerra e proficiência com espada bastarda e escudos. +2 no ataque ao empunhar espada bastarda e escudo pesado juntos.");
         const wynlla = makeEntry("atlas:wynlla", "Presente de Wynlla", "Magia", "geral", "Atlas de Arton, p. 111", "Escolha uma magia arcana de 1º círculo que conheça. Reduza os aprimoramentos dela em 1 PM. Em Wynlla, use seu atributo-chave como desconto para aprimoramentos de magias arcanas.");
         for (const entry of [deserter, wynlla]) if (!this.list(item => normalize(item.name) === normalize(entry.name)).length) this.entries.set(entry.uuid, entry);
+        if (this.list(item => item.type === "classe" && normalize(item.name) === "atleta").length
+            && !this.list(item => item.category === "ability" && normalize(item.subtype) === "atleta" && normalize(item.name) === "facanha atletica").length) {
+            const feat = makeEntry("herois:facanha-atletica", "Façanha Atlética", "Atleta", "ability", "Heróis de Arton, p. 26",
+                "Em um teste de perícia, você pode gastar até sua Força em PM para receber +2 no teste por PM gasto.");
+            this.entries.set(feat.uuid, feat);
+        }
     }
 
     private buildOrigins(): void {

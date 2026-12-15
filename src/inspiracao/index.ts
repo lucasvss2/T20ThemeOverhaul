@@ -21,6 +21,7 @@
  */
 
 import { MODULE_ID } from "@/constants";
+import { DUPLO_FEERICO_FLAG } from "@/character-builder/duplo-feerico";
 import { log, warn } from "@/utils/logging";
 import { computeSkillTotal } from "@/hidden-test/skills";
 import { T20Overlay } from "@/overlay/T20Overlay";
@@ -59,6 +60,7 @@ interface ItemLike {
     img?: string;
     parent?: FoundryActor | null;
     system?: Record<string, unknown>;
+    getFlag?(scope: string, key: string): unknown;
 }
 
 interface AEChange { key: string; mode: number; value: string; priority?: number }
@@ -202,7 +204,8 @@ function isInstrumentName(name: string | undefined): boolean {
 
 function openUseDialog(actor: FoundryActor, realItem: ItemLike): void {
     ensureStyles();
-    const level = bardLevel(actor);
+    const borrowed = realItem.getFlag?.(MODULE_ID, DUPLO_FEERICO_FLAG);
+    const level = borrowed ? 1 : bardLevel(actor);
     const pm = currentPm(actor);
     const maxByLevel = maxBonusForLevel(level);
     const reductions = costReductions(actor); // Cornamusa + Madeira Tollon (−1 cada)

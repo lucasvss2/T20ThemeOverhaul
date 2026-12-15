@@ -6,7 +6,7 @@ import { T20_SKILLS } from "@/hidden-test/skills";
 import { warn } from "@/utils/logging";
 import { CharacterCatalog, CUSTOM_ORIGIN, type CatalogEntry, type ItemSource } from "./catalog";
 import { ageBand, ageSummary, ATTRIBUTE_KEYS, ATTRIBUTES, classSkills, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, zeroAttributes, type Attribute } from "./rules";
-import { checklist, classAbilities, chooseLevel, entryOptions, learnedSpells, learnedSpellTradition, powerChoices, value, values, type LevelChoice } from "./choices";
+import { checklist, classAbilities, chooseLevel, entryOptions, learnedSpells, learnedSpellTradition, powerChoices, spellCards, value, values, type LevelChoice } from "./choices";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
 import { raceGrants, racialAttributeChoiceCount } from "./race-options";
 import { chooseAttributes, initialAttributeSelection, type AttributeMethod } from "./attribute-step";
@@ -23,6 +23,7 @@ import { applyEquipmentUpgrades, emptyUpgrades, upgradeCost } from "./equipment-
 import { finishStartingMoneyRoll } from "./equipment-roll";
 import { CLASS_DECISIONS_FLAG, classDecisionItems, classDecisionSteps, classDecisionTraining, decisionData, EMPTY_CLASS_DECISIONS, type ClassDecisions } from "./class-decisions";
 import { LINHAGEM_DRACONICA_ELEMENT_FLAG, readLinhagemElement, syncLinhagem } from "@/linhagem-draconica";
+import { applyDuploAbility, duploAbilities, duploSpells, isDuploFeerico, type DuploAbility } from "./duplo-feerico";
 
 export const CREATION_SETTING = "characterCreation";
 export interface CreationSettings { maxBase: number; variedAges: boolean; complications: boolean; attributeMethod: AttributeMethod; startingMoneyMultiplier: number }
@@ -102,6 +103,8 @@ interface Draft {
     versatilePower: string;
     originBenefits: string[];
     originPowers: string[];
+    duploAbility?: DuploAbility;
+    duploSpell?: string;
     cosmopolitanPower: string;
     aspiranteAttribute: string;
     nativeWynlla: boolean;
@@ -302,6 +305,7 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
             });
         } },
         { show: back => originStep(catalog, draft, settings, guaranteedTrained(), general(), band(), back) },
+        { show: back => duploSpellStep(catalog, draft, klass().name, back) },
         { show: back => deityStep(catalog, draft, klass(), back) },
         { show: back => {
             const { slots, defaults } = equipmentKit();
@@ -334,11 +338,19 @@ function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationS
         ...originSkills.map(skill => ({ ...skill, value: `skill:${skill.value}`, label: `Treino em ${skill.label}` })),
     ];
     const slotsToChoose = origin.regional ? 0 : slots;
+    const duplo = Boolean(slots && isDuploFeerico(origin.name));
+    const duploOptions = duplo ? duploAbilities(catalog, catalog.entries.get(draft.initial)!.name, draft.initialDecisions.path) : [];
+    const originBenefit = () => {
+        if (duplo) return `<p>Escolha uma habilidade de 1º nível de outra classe.</p>
+            ${cardPicker("duploAbility", "Habilidade de classe", duploOptions.map(option => option.card), draft.duploAbility?.id ?? "")}`;
+        if (slotsToChoose) return cardPicker("originBenefit", "Benefícios da origem", originChoices, { selected: draft.originBenefits, limit: slotsToChoose });
+        return slots ? "<p>O benefício regional consta no item de origem.</p>" : "<p>A faixa etária tem zero benefícios de origem.</p>";
+    };
     const standardComplications = catalog.list(entry => entry.category === "complicacao" && !entry.uuid.startsWith("age:") && (!entry.subtype || normalize(entry.subtype) === normalize(catalog.entries.get(draft.initial)?.name ?? "")));
     return step({ title: "Criar personagem · Benefícios da origem", back,
         content: `<p><strong>${escapeHtml(origin.name)}</strong>${origin.regional && slots ? ` · ${escapeHtml(origin.source)}` : ""}</p>
             ${regionalWynlla && slotsToChoose ? `<label class="t20-wynlla-native"><input type="checkbox" name="nativeWynlla"${draft.nativeWynlla ? " checked" : ""}> Nativo de Wynlla</label>` : ""}
-            ${slotsToChoose ? cardPicker("originBenefit", "Benefícios da origem", originChoices, { selected: draft.originBenefits, limit: slotsToChoose }) : slots ? "<p>O benefício regional consta no item de origem.</p>" : "<p>A faixa etária tem zero benefícios de origem.</p>"}
+            ${originBenefit()}
             ${band?.name === "Adulto" ? `<label><input type="checkbox" name="adult"${draft.adultChoice ? " checked" : ""}> Escolher um poder geral com uma complicação de idade</label>` : ""}
             ${band?.name === "Adulto" ? `<div data-adult>${select("adultPower", "Poder geral da idade", entryOptions(general), draft.adultPower, { search: true })}</div>` : ""}
             <div data-age-choices>${checklist("Complicações de idade", "ageChoices", entryOptions(ageOptions), draft.ageComplications, band?.name === "Adulto" ? 1 : complicationCount)}</div>
@@ -367,6 +379,9 @@ function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationS
             draft.originBenefits = values(data, "originBenefit");
             draft.nativeWynlla = data.has("nativeWynlla");
             draft.originPowers = origin.regional && slots ? [...origin.powers] : draft.originBenefits.filter(id => !id.startsWith("skill:"));
+            const borrowed = duploOptions.find(option => option.id === value(data, "duploAbility"));
+            if (draft.duploAbility?.id !== borrowed?.id) draft.duploSpell = undefined;
+            draft.duploAbility = borrowed;
             draft.adultChoice = data.has("adult");
             draft.adultPower = draft.adultChoice ? value(data, "adultPower") : "";
             draft.ageComplications = band?.name !== "Adulto" || draft.adultChoice ? values(data, "ageChoices") : [];
@@ -374,6 +389,7 @@ function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationS
             draft.complicationPower = draft.complication ? value(data, "complicationPower") : "";
         },
         validate() {
+            if (duplo && !draft.duploAbility) return "Escolha uma habilidade de 1º nível de outra classe.";
             if (draft.originBenefits.length !== slotsToChoose) return `Escolha ${slotsToChoose} ${slotsToChoose === 1 ? "benefício" : "benefícios"} da origem.`;
             if (regionalWynlla && draft.originPowers.includes(regionalWynlla.uuid) && !draft.nativeWynlla) return "Essa origem oferece Presente de Wynlla a personagens nativos da região.";
             if (custom && slots === 2 && !draft.originPowers.length) return "A origem Personalizada exige dois poderes ou um poder e uma perícia.";
@@ -383,6 +399,20 @@ function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationS
             const chosen = [...draft.originPowers, draft.versatilePower, draft.adultPower, draft.complicationPower].filter(Boolean);
             if (!unique(chosen)) return "Escolha poderes distintos entre os benefícios.";
         },
+    });
+}
+
+function duploSpellStep(catalog: CharacterCatalog, draft: Draft, className: string, back: boolean) {
+    const ability = draft.duploAbility;
+    if (!ability?.casting) return Promise.resolve("skip" as const);
+    const options = duploSpells(catalog, ability, className);
+    return step({
+        title: "Criar personagem · Magia do Duplo Feérico", back,
+        content: `<p>Escolha uma magia de 1º círculo de ${escapeHtml(ability.className)}. Você recebe +1 PM.</p>
+            ${cardPicker("duploSpell", "Magia", spellCards(options), draft.duploSpell ?? "")}`,
+        setup: wireCardPickers,
+        save(data) { draft.duploSpell = value(data, "duploSpell"); },
+        validate() { if (!options.some(entry => entry.uuid === draft.duploSpell)) return "Escolha uma magia para continuar."; },
     });
 }
 
@@ -435,7 +465,7 @@ export async function openCharacterCreator(): Promise<void> {
     const deity = catalog.deities.get(draft.deity)?.minor;
     const racials = raceGrants(race);
     const plans = new Map<string, number>([[draft.initial, 1]]);
-    const ids = new Set([...racials, ...draft.originPowers, draft.versatilePower, ...draft.ageComplications, draft.adultPower, draft.complication, draft.complicationPower, ...draft.granted,
+    const ids = new Set([...racials, ...draft.originPowers, draft.duploAbility?.id ?? "", draft.duploSpell ?? "", draft.versatilePower, ...draft.ageComplications, draft.adultPower, draft.complication, draft.complicationPower, ...draft.granted,
         ...classAbilities(catalog, initial.name, 1), ...classDecisionItems(draft.initialDecisions)].filter(Boolean));
     const attrs = Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, draft.traits[key] + (Number(race.system.atributos?.[key]) || 0)
         + Number(draft.racial.includes(key)) + (band?.attributes?.[key] ?? 0) + Number(draft.aspiranteAttribute === key)]));
@@ -445,6 +475,10 @@ export async function openCharacterCreator(): Promise<void> {
     if (draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!))) trained.add("guer");
     const spellTraditions = new Map<string, "arc" | "div">();
     const spellClasses = new Map<string, string>();
+    if (draft.duploSpell && draft.duploAbility?.casting) {
+        spellTraditions.set(draft.duploSpell, draft.duploAbility.casting.type);
+        spellClasses.set(draft.duploSpell, normalize(draft.duploAbility.className));
+    }
     const spellSchools: Record<string, string[]> = draft.initialDecisions.schools ? { [normalize(initial.name)]: draft.initialDecisions.schools } : {};
     const classDecisions: Record<string, ClassDecisions> = { [normalize(initial.name)]: draft.initialDecisions };
     const learn = (choice: LevelChoice) => {
@@ -634,6 +668,10 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
     const grants = await Promise.all([...sourceIds].map(async ([id, localId]) => {
         const item = await catalog.item(id);
         item._id = localId;
+        if (draft.duploAbility?.id === id) applyDuploAbility(item, draft.duploAbility);
+        if (draft.duploSpell === id && draft.duploAbility?.casting && item.system.resistencia) {
+            item.system.resistencia.atributo = draft.duploAbility.casting.attribute;
+        }
         if (deserter && normalize(item.name) === "racao de viagem") item.system.qtd = 10;
         if (deserter && normalize(item.name) === "brunea") item.name = "Brunea (símbolo raspado)";
         const tradition = spellTraditions.get(id);

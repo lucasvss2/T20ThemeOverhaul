@@ -67,7 +67,7 @@ export function spellFitsClass(entry: CatalogEntry, type: "arc" | "div", circle:
         || (lineage === "linhagem abencoada basica" && entry.category === "div" && spellCircle === 1);
 }
 
-function spellCards(entries: CatalogEntry[]) {
+export function spellCards(entries: CatalogEntry[]) {
     return entries.map(entry => {
         const card = entryCard({ value: entry.uuid, label: entry.name, source: entry.source }, entry);
         const school = SCHOOLS[entry.system.escola as keyof typeof SCHOOLS];
