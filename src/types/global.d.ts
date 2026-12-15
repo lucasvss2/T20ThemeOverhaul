@@ -230,6 +230,7 @@ declare interface SettingConfig {
         | ObjectConstructor
         | ArrayConstructor;
     default: unknown;
+    choices?: Record<string, string>;
     onChange?: (value: unknown) => void;
 }
 

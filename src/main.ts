@@ -81,6 +81,7 @@ import { setupMembrosExtras } from "./membros-extras/index";
 import { setupPocoesPergaminhos } from "./pocoes-pergaminhos/index";
 import { setupAlchemy } from "./alchemy";
 import { setupSlipperyArea } from "./alchemy/slippery-area";
+import { setupNewSceneGrid } from "./scene-grid";
 import { setupTemeroso } from "./alchemy/temeroso";
 import { setupProeficiencia } from "./t20-fixes/proficiencia";
 import { setupTokenVisibility } from "./token-visibility";
@@ -195,6 +196,7 @@ Hooks.once("setup", () => {
     setupTemeroso();
     setupSkillsMenu();   // antes de area-spells: estes registram ações no menu
     setupCharacterBuilder();
+    setupNewSceneGrid();
     setupAreaSpells();
     setupVelocidade();            // Velocidade: sustain automático (1 PM/turno) + cancelar via skills-menu
     setupMenteDivina();           // Mente Divina: alvo escolhe o atributo via pop-up (aprimoramentos cobertos)
