@@ -1,4 +1,5 @@
 import type { CatalogEntry, ItemSource } from "./catalog";
+import { normalize } from "./rules";
 
 const SYSTEM_DWARF = "Compendium.tormenta20.racas.Item.VZd0kqQaLQzoISfB";
 const MODULE_DWARF = "Compendium.t20-theme-overhaul.racas.Item.d58ae3d35d250be1";
@@ -19,6 +20,14 @@ interface RaceGrant {
 export function raceGrants(race: Pick<CatalogEntry, "system">): string[] {
     const grants: RaceGrant[] = race.system.grants ?? [];
     return grants.flatMap(grant => (grant.choices ?? []).map(choice => choice.uuid));
+}
+
+const attributeCounts: Record<string, number> = { um: 1, dois: 2, tres: 3, quatro: 4, cinco: 5, seis: 6 };
+
+export function racialAttributeChoiceCount(race: string, description: string, eligible: number): number {
+    const quantity = normalize(description).match(/^(?:distribua\s+)?\+\s*1\s+em\s+(?:exatamente\s+)?(um|dois|tres|quatro|cinco|seis|[1-6])\s+atributos?\b/)?.[1];
+    const count = quantity ? (attributeCounts[quantity] ?? Number(quantity)) : (normalize(race) === "humano" ? 3 : 1);
+    return Math.min(count, eligible);
 }
 
 function raceRules(item: ItemSource, compareDwarves = false): string {

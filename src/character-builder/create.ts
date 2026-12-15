@@ -8,7 +8,7 @@ import { CharacterCatalog, CUSTOM_ORIGIN, type CatalogEntry, type ItemSource } f
 import { ageBand, ageSummary, ATTRIBUTE_COST, ATTRIBUTE_KEYS, ATTRIBUTES, classSkills, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, type Attribute } from "./rules";
 import { checklist, classAbilities, chooseLevel, entryOptions, powerChoices, value, values, type LevelChoice } from "./choices";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
-import { raceGrants } from "./race-options";
+import { raceGrants, racialAttributeChoiceCount } from "./race-options";
 import { escapeHtml, numberField, select, step, walk, type Option, type Step } from "./dialog";
 import { CHARACTER_SCHOOLS_FLAG, MAGIMARCIAL_SCHOOLS_FLAG } from "./spell-schools";
 import { allowsMinorDevotee, CETTE_OBLIGATIONS, isDivineClass } from "@/divindades/minor-catalog";
@@ -234,11 +234,14 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
             },
         }) },
         { show: back => {
-            const dynamic = Array.from(race().system.atributosDinamicos?.value ?? []) as string[];
-            const count = dynamic.length ? (normalize(race().name) === "humano" ? 3 : 1) : 0;
+            const selectedRace = race();
+            const dynamic = selectedRace.system.atributosDinamicos;
+            const options = matching(attributes, Array.from(dynamic?.value ?? []));
+            const description = dynamic?.description || "Bônus racial de +1";
+            const count = racialAttributeChoiceCount(selectedRace.name, description, options.length);
             return step({ title: "Criar personagem · Atributos", back,
                 content: `<p>Distribua até 10 pontos. Os ajustes da raça e da idade serão incluídos na ficha.</p><div class="builder-grid">${attributes.map(option => select(option.value, option.label, attributeValues, String(draft.traits[option.value as Attribute]), { required: true })).join("")}</div>
-                    ${checklist(race().system.atributosDinamicos?.description || "Bônus racial de +1", "racial", matching(attributes, dynamic), draft.racial, count)}
+                    ${checklist(description, "racial", options, draft.racial, count)}
                     ${aspirante() ? select("aspirante", "Atributo de Aspirante a herói (+1)", attributes, draft.aspiranteAttribute, { required: true }) : ""}`,
                 save(data) {
                     for (const key of ATTRIBUTE_KEYS) draft.traits[key] = value(data, key) ? Number(value(data, key)) : NaN;
