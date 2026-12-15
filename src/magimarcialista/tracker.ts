@@ -51,7 +51,7 @@ export function configureSchools(actor: Actor): void {
             }).catch(error => warn("Magimarcialista: escolha de escolas", error));
         } } },
         close: () => { schoolDialogs.delete(actor); },
-    }, { classes: ["t20-dialog"], width: 470 }).render(true);
+    }, { classes: ["t20-dialog", "t20-magimarcial-choice-dialog"], width: 470 }).render(true);
 }
 
 export function renderChargeTracker(actor: Actor, root: HTMLElement): void {

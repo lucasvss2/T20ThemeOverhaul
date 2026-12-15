@@ -37,6 +37,12 @@
 .t20-dialog .t20-magimarcial-schools { display: grid; gap: 6px; grid-template-columns: repeat(2, 1fr); }
 .t20-dialog .t20-magimarcial-use input[type="checkbox"],
 .t20-dialog .t20-magimarcial-schools input[type="checkbox"] { border-color: #b19767 !important; }
-.t20-dialog .t20-magimarcial-use input[type="number"] { min-width: 4em; max-width: 6em; border-color: #b19767 !important; }
+:is(.window-app, .application).tormenta20.t20-dialog.ability-use-form .t20-magimarcial-use input[type="number"] {
+    min-width: 4em;
+    max-width: 6em;
+    border-color: #b19767 !important;
+}
+.t20-dialog.t20-magimarcial-choice-dialog .dialog-buttons > button { border-color: #dec38b !important; }
+.t20-dialog.t20-magimarcial-choice-dialog .dialog-buttons > button:focus-visible,
 .t20-dialog .t20-magimarcial-use input:focus-visible,
 .t20-dialog .t20-magimarcial-schools input:focus-visible { outline: 2px solid #ffe6a8 !important; outline-offset: 2px; }

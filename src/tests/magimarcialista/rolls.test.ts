@@ -33,9 +33,11 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("Poderes na ficha e no uso nativo", () => {
     it("exige uma CD e reconhece sucesso quando o total a iguala", () => {
-        expect(didFailTest({ total: 14 }, 15)).toBe(true);
-        expect(didFailTest({ total: 15 }, 15)).toBe(false);
-        expect(didFailTest({ total: 14 }, NaN)).toBe(false);
+        expect(didFailTest({ total: 14, terms: [{ total: 8 }] }, 15)).toBe(true);
+        expect(didFailTest({ total: 15, terms: [{ total: 9 }] }, 15)).toBe(false);
+        expect(didFailTest({ total: 14, terms: [{ total: 8 }] }, NaN)).toBe(false);
+        expect(didFailTest({ total: 21, terms: [{ total: 1 }] }, 15)).toBe(true);
+        expect(didFailTest({ total: 25, terms: [{ total: 20 }] }, 30)).toBe(false);
     });
     it("aplica Táticas de Matilha ao dano e à margem, com Estilo e Esgrima respeitando a mão livre", () => {
         const { actor, weapon } = fixture();

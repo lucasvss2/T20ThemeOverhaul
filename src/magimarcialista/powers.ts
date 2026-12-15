@@ -108,7 +108,7 @@ export function confirm(title: string, text: string, yes: string, no: string): P
             yes: { label: yes, callback: () => resolve(true) },
             no: { label: no, callback: () => resolve(false) },
         }, default: "no", close: () => resolve(false),
-    }, { classes: ["t20-dialog"] }).render(true));
+    }, { classes: ["t20-dialog", "t20-magimarcial-choice-dialog"] }).render(true));
 }
 
 function availableMana(actor: Actor): number {
@@ -224,10 +224,9 @@ function patchActor(proto: ActorPrototype): void {
         if (test.type === "pericia" && VICTORY_SKILLS.has(test.id)) test.rolled = await victoryReroll(this, test.rolled);
         const result = await nativeDisplay.call(this, data);
         const dc = Number(options?.t20PerformDC);
-        if (didFailTest(test.rolled, dc)) {
-            if (test.type === "pericia" && test.id === "atua" && hasPower(this, "estrelismo")) await applyEstrelismo(this);
-        }
-        if (didFailTest(test.rolled, dc) && options?.t20Retryable && hasPower(this, "teimoso") && !retrying.has(this)) {
+        const failed = didFailTest(test.rolled, dc);
+        if (failed && test.type === "pericia" && test.id === "atua" && hasPower(this, "estrelismo")) await applyEstrelismo(this);
+        if (failed && options?.t20Retryable && hasPower(this, "teimoso") && !retrying.has(this)) {
             retrying.add(this);
             try {
                 ui.notifications.info("Teimoso: o teste falhou e precisa ser tentado mais uma vez.");
@@ -239,7 +238,10 @@ function patchActor(proto: ActorPrototype): void {
     };
 }
 
-export function didFailTest(roll: Pick<TestRoll, "total">, dc: number): boolean {
+export function didFailTest(roll: Pick<TestRoll, "total" | "terms">, dc: number): boolean {
+    const keptD20 = roll.terms[0]?.total;
+    if (keptD20 === 1) return true;
+    if (keptD20 === 20) return false;
     return Number.isFinite(dc) && dc > 0 && roll.total < dc;
 }
 
