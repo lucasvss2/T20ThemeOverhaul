@@ -55,6 +55,7 @@ interface ItemPack {
 const fields = ["type", "system.tipo", "system.subtipo", "system.source", "system.pericias", "system.pvPorNivel", "system.pmPorNivel", "system.niveis", "system.circulo", "system.escola", "system.atributos", "system.atributosDinamicos", "system.grants", "system.proficiencia", "system.propriedades", "system.preco", "system.description.value", `flags.${MODULE_ID}.divindade`];
 const relevant = new Set(["race", "classe", "origem", "poder", "magia", "arma", "equipamento", "consumivel", "tesouro"]);
 export const CUSTOM_ORIGIN = "builder:personalizada";
+const BESTIARY_VAMPIRE = `Compendium.${MODULE_ID}.racas-bestiario.Item.32f40e123f4e2882`;
 
 const standardOrigins: Record<string, string[]> = {
     "Acólito": ["cura", "reli", "vont"], "Amigo dos Animais": ["ades", "cava", "sobr"],
@@ -134,6 +135,7 @@ export class CharacterCatalog {
         const groups = new Map<string, CatalogEntry[]>();
         for (const entry of this.list(item => item.type === "race")) {
             const key = normalize(entry.name);
+            if (key === "vampiro" && entry.uuid !== BESTIARY_VAMPIRE) continue;
             const group = groups.get(key);
             if (group) group.push(entry);
             else groups.set(key, [entry]);
