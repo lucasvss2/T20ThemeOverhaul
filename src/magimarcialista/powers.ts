@@ -186,6 +186,17 @@ async function applyFaro(item: Item, config: Configuration): Promise<void> {
         label(config, `Faro — d100 ${concealment.total} (${missed ? "errou por camuflagem" : "superou a camuflagem"})`);
     }
 }
+
+/** O T20 registra Desprevenido de Cego como um efeito filho. Ignore só essa
+ * origem, durante a comparação com o agressor próximo, e conserve a ficha. */
+export function faroDefenseBonus(actor: Actor, distance: number): number {
+    if (!(distance >= 0 && distance <= 9) || !hasPower(actor, "faro")) return 0;
+    const effects = actor.effects?.contents.filter(effect => !effect.disabled && effect.active !== false) ?? [];
+    const blindness = new Set(effects.filter(effect => effect.statuses?.has("cego")).map(effect => effect.uuid).filter(Boolean));
+    const modifiers = effects.filter(effect => effect.changes?.some(change => change.key === "system.attributes.defesa.condi"));
+    if (modifiers.length && modifiers.every(effect => effect.statuses?.has("desprevenido") && blindness.has(effect.origin))) return 5;
+    return 0;
+}
 interface ActorPrototype {
     allApplicableEffects(): Iterable<Effect>;
     displayCard(data: TestCard): Promise<unknown>;

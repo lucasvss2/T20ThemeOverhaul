@@ -1,6 +1,9 @@
 import type { AutoDamageRequest, AttackRerollRequest, AttackMissNotify, MissCounterRequest } from "./types";
 import { MODULE_ID } from "@/constants";
 import { fragileBonesDamage } from "@/alchemy/rules";
+import { distanceTo } from "@/alchemy/placement";
+import { getTokenCenterPx } from "@/_shared";
+import { faroDefenseBonus } from "@/magimarcialista/powers";
 import { consumeAssassinar, ROLL_ASSASSINAR, type AssassinarPayload } from "@/ataque-furtivo";
 import { getSocket, onSocketReady } from "@/socket";
 import {
@@ -1084,9 +1087,10 @@ function setupCreateChatHook(): void {
         // Resolve attacker actor once for Grito-related computations
         const spkTokenId = (message.speaker as Record<string, unknown>)?.token as string | undefined ?? "";
         const spkActorId = (message.speaker as Record<string, unknown>)?.actor as string | undefined ?? "";
-        type CanvasTokenLyrAD = { get(id: string): { actor: FoundryActor | null } | undefined };
+        type CanvasTokenLyrAD = { get(id: string): FoundryToken | undefined };
         const tokenLyrAD = (canvas as unknown as { tokens?: CanvasTokenLyrAD }).tokens;
-        const atkActor = tokenLyrAD?.get(spkTokenId)?.actor ?? game.actors?.get(spkActorId) ?? null;
+        const attackerToken = tokenLyrAD?.get(spkTokenId);
+        const atkActor = attackerToken?.actor ?? game.actors?.get(spkActorId) ?? null;
 
         type ItemDataFlagsAD = { criticoX?: number };
         const iFlags = message.getFlag("tormenta20", "itemData") as ItemDataFlagsAD | null | undefined;
@@ -1135,7 +1139,8 @@ function setupCreateChatHook(): void {
             const targetActor = token.actor;
             if (!targetActor) continue;
 
-            const targetDef = getDef(targetActor);
+            const faro = attackerToken ? faroDefenseBonus(targetActor as unknown as Parameters<typeof faroDefenseBonus>[0], distanceTo(token, getTokenCenterPx(attackerToken))) : 0;
+            const targetDef = getDef(targetActor) + faro;
             const npcNaturalRule = atkActor?.type === "npc";
             if (npcNaturalRule ? (naturalDieVal === 1 || (naturalDieVal !== 20 && attackTotal < targetDef)) : attackTotal < targetDef) {
                 ui.notifications.info(

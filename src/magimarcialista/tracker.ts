@@ -56,7 +56,7 @@ export function configureSchools(actor: Actor): void {
 
 export function renderChargeTracker(actor: Actor, root: HTMLElement): void {
     if (!classLevel(actor) || root.querySelector(".t20-magimarcial-tracker")) return;
-    const header = root.querySelector(".sheet-header, header.actor-header, header");
+    const header = root.querySelector(".sheet-header, header.actor-header");
     if (!header) return;
     const section = document.createElement("section");
     section.className = "t20-magimarcial-tracker";

@@ -11,12 +11,14 @@ const FLAG_PATH = `flags.${MODULE_ID}.${CHARGES_FLAG}`;
 
 export interface Effect {
     id?: string;
+    uuid?: string;
     name?: string;
     origin?: string;
     statuses?: Set<string>;
     disabled?: boolean;
     active?: boolean;
     flags?: Record<string, Record<string, unknown>>;
+    changes?: { key: string; mode: number; value: string | number }[];
 }
 export interface RollPart {
     name: string;

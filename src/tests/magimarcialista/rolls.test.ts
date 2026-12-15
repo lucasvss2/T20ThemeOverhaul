@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { classSpell, currentCharges, patchRolls, type Actor, type Configuration, type Item, type ItemUse } from "@/magimarcialista";
-import { attackModifiers, castingPatch, didFailTest, insolenceActive, styleWeapon } from "@/magimarcialista/powers";
+import { attackModifiers, castingPatch, didFailTest, faroDefenseBonus, insolenceActive, styleWeapon } from "@/magimarcialista/powers";
 
 function power(name: string): Item {
     return { name, type: "poder", system: {} } as Item;
@@ -62,6 +62,20 @@ describe("Poderes na ficha e no uso nativo", () => {
         expect(insolenceActive(actor, true)).toBe(true);
         actor.items.contents.push({ type: "equipamento", system: { tipo: "pesada", equipado2: { type: "body", slot: 1.2 } } } as Item);
         expect(insolenceActive(actor, true)).toBe(false);
+    });
+
+    it("dispensa a Defesa de Desprevenido de Cego pelo Faro só em alcance curto", () => {
+        const { actor } = fixture();
+        actor.items.contents.push(power("Faro"));
+        const change = { key: "system.attributes.defesa.condi", mode: 3, value: -5 };
+        actor.effects = { contents: [
+            { uuid: "Actor.pc.ActiveEffect.blind", statuses: new Set(["cego"]) },
+            { origin: "Actor.pc.ActiveEffect.blind", statuses: new Set(["desprevenido"]), changes: [change] },
+        ] };
+        expect(faroDefenseBonus(actor, 9)).toBe(5);
+        expect(faroDefenseBonus(actor, 10.5)).toBe(0);
+        actor.effects.contents.push({ statuses: new Set(["desprevenido"]), changes: [change] });
+        expect(faroDefenseBonus(actor, 9)).toBe(0);
     });
 
     it("atribui Carisma e restringe Cadência às escolas e círculos da classe", () => {
