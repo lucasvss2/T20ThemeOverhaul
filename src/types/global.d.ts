@@ -254,7 +254,7 @@ declare class ChatMessage {
     update(data: Record<string, unknown>): Promise<this>;
     toObject(): Record<string, unknown>;
 
-    static create(data: Record<string, unknown>): Promise<ChatMessage | undefined>;
+    static create(data: Record<string, unknown>, options?: { rollMode?: string }): Promise<ChatMessage | undefined>;
     static getSpeaker(options?: { actor?: FoundryActor | null; token?: FoundryToken }): Record<string, unknown>;
 }
 

@@ -237,7 +237,8 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
         { show: back => {
             const selectedRace = race();
             const dynamic = selectedRace.system.atributosDinamicos;
-            const options = matching(attributes, Array.from(dynamic?.value ?? []));
+            const options = matching(attributes, Array.from(dynamic?.value ?? []))
+                .map(option => ({ ...option, fullLabel: option.label, label: option.label.slice(0, 3) }));
             const description = dynamic?.description || "Bônus racial de +1";
             const count = racialAttributeChoiceCount(selectedRace.name, description, options.length);
             return chooseAttributes(draft.attributeSelection, { title: "Criar personagem · Atributos", back,

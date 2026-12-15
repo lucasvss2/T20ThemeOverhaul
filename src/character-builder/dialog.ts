@@ -1,6 +1,6 @@
 import CSS from "./dialog.css?inline";
 
-export interface Option { value: string; label: string; source?: string }
+export interface Option { value: string; label: string; source?: string; fullLabel?: string }
 
 export function escapeHtml(value: unknown): string {
     const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -20,7 +20,11 @@ export function numberField(name: string, label: string, value: number | string,
 }
 
 export function checkboxes(name: string, options: Option[], checked: string[], max: number): string {
-    return `<div class="builder-options" data-check-limit="${max}">${options.map(option => `<label><input type="checkbox" name="${escapeHtml(name)}" value="${escapeHtml(option.value)}"${checked.includes(option.value) ? " checked" : ""}>${escapeHtml(option.label)}</label>`).join("")}</div>`;
+    const boxes = options.map(option => {
+        const fullLabel = escapeHtml(option.fullLabel);
+        return `<label${fullLabel ? ` title="${fullLabel}"` : ""}><input type="checkbox" name="${escapeHtml(name)}" value="${escapeHtml(option.value)}"${fullLabel ? ` aria-label="${fullLabel}"` : ""}${checked.includes(option.value) ? " checked" : ""}>${escapeHtml(option.label)}</label>`;
+    });
+    return `<div class="builder-options" data-check-limit="${max}">${boxes.join("")}</div>`;
 }
 
 function wireControls(root: HTMLElement): void {

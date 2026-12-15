@@ -151,6 +151,31 @@ button.t20-sheet-level-pending:focus-visible {
 .t20-character-builder .builder-card-preview p:empty { display: none; }
 .t20-character-builder .builder-options { display: flex; flex-wrap: wrap; gap: .45rem; }
 .t20-character-builder .builder-options label { display: flex; align-items: center; border: 1px solid var(--builder-border); border-radius: .3rem; padding: 0 .45rem; }
+.t20-character-builder fieldset:has(input[name="racial"]) { min-inline-size: 0; container-type: inline-size; }
+.t20-character-builder .builder-options:has(input[name="racial"]) {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(2.1rem, 1fr);
+    gap: .25rem;
+    padding: .2rem .1rem;
+    overflow-x: auto;
+}
+.t20-character-builder .builder-options:has(input[name="racial"]) > label {
+    justify-content: center;
+    min-height: 1.5rem;
+    gap: .15rem;
+    padding: 0 .1rem;
+    font-size: .82rem;
+    white-space: nowrap;
+}
+.t20-character-builder .builder-body .builder-options input[name="racial"] {
+    flex: none;
+    width: .8rem;
+    height: .8rem;
+}
+@container (max-width: 18rem) {
+    .t20-character-builder .builder-options:has(input[name="racial"]) > label { gap: .12rem; padding-inline: .05rem; font-size: .75rem; }
+}
 .t20-character-builder .builder-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .55rem; }
 .t20-character-builder .builder-attribute-switch { margin: 0; min-width: 0; padding: .25rem .55rem .4rem; border-radius: .25rem; }
 .t20-character-builder .builder-body .builder-attribute-toggle {

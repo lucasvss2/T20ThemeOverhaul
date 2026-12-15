@@ -28,11 +28,32 @@ function readChoices(data: FormData, prefix = ""): Partial<AttributeValues> {
     return choices;
 }
 
-async function rollAttribute(): Promise<AttributeRoll> {
+async function rollAttribute(record: Roll[]): Promise<AttributeRoll> {
     const roll = await new Roll("4d6kh3").evaluate();
     const dice = roll.dice[0]?.results;
     if (roll.total === null || !Number.isInteger(roll.total) || dice?.length !== 4) throw new Error("Resultado de rolagem inválido.");
+    record.push(roll);
     return { total: roll.total, dice };
+}
+
+async function postAttributeRolls(record: Roll[]): Promise<void> {
+    const rollMode = String(game.settings.get("core", "rollMode") ?? "roll");
+    const groups = [
+        { rolls: record.slice(0, ATTRIBUTE_KEYS.length), flavor: "Criação de personagem · Atributos" },
+        { rolls: record.slice(ATTRIBUTE_KEYS.length), flavor: "Criação de personagem · Nova rolagem de atributos" },
+    ];
+    // Three sets of 4d6 fit within the default Dice So Nice limit per animation.
+    const rollsPerMessage = 3;
+    for (const { rolls, flavor } of groups) {
+        for (let index = 0; index < rolls.length; index += rollsPerMessage) {
+            const message = await ChatMessage.create({
+                speaker: { alias: game.user?.name ?? "Criação de personagem" },
+                flavor,
+                rolls: rolls.slice(index, index + rollsPerMessage).map(roll => roll.toJSON()),
+            }, { rollMode });
+            if (!message) throw new Error("O Foundry não criou a mensagem da rolagem.");
+        }
+    }
 }
 
 function wireAttributeControls(root: HTMLElement, selection: AttributeSelection): () => void {
@@ -100,10 +121,16 @@ function wireAttributeControls(root: HTMLElement, selection: AttributeSelection)
         trigger.disabled = true;
         status.textContent = "Rolando atributos…";
         try {
-            const result = await generateAttributeRolls(rollAttribute, cancellation.signal);
+            const record: Roll[] = [];
+            const result = await generateAttributeRolls(() => rollAttribute(record), cancellation.signal);
+            if (cancellation.signal.aborted) return;
+            selection.rolled = result;
+            await postAttributeRolls(record).catch(error => {
+                warn("Criador: falha ao publicar as rolagens dos atributos", error);
+                if (!cancellation.signal.aborted) ui.notifications.warn("O Foundry não conseguiu publicar todas as rolagens de atributos no chat.");
+            });
             if (cancellation.signal.aborted) return;
             const moveFocus = trigger === document.activeElement;
-            selection.rolled = result;
             errorBanner.hidden = true;
             showRolls();
             if (moveFocus && !rollPanel.hidden) assignments[0]?.focus();
