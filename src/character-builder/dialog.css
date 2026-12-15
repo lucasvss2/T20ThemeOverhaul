@@ -26,8 +26,12 @@
     padding: .3rem .55rem;
     font: inherit;
 }
-.t20-character-builder .builder-body :is(input, select, button):focus-visible,
-.t20-sheet-level-pending:focus-visible { outline: 2px solid #f9cf83; outline-offset: 2px; }
+.application.t20-character-builder .builder-body :is(input, select, button):focus-visible,
+button.t20-sheet-level-pending:focus-visible {
+    outline: 2px solid #f9cf83;
+    outline-offset: 2px;
+    transition: none;
+}
 .t20-character-builder .builder-body :is(select, button, label:has(input[type=checkbox])):hover { background: #433523; }
 .t20-character-builder .builder-body label:has(input:checked) { border-color: var(--builder-accent); background: #3b2e1d; }
 .t20-character-builder .builder-body :is(input[type=checkbox], input[type=radio]) { accent-color: var(--builder-accent); }
