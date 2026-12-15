@@ -38,6 +38,14 @@ Aplique estes critérios a toda alteração visual do módulo nos temas e estado
 
 A escala vai de 1:1 para cores iguais a 21:1 entre preto puro e branco puro. [Definição da razão de contraste no W3C](https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio)
 
+### Aceite de interface — congruência e simetria dos painéis
+
+Aplique estes critérios a todo painel novo e a toda revisão visual de painel existente.
+
+- **Congruência.** Use a mesma hierarquia visual, tipografia, alinhamento, espaçamento e tratamento de estados para elementos com a mesma função. Mantenha rótulos, valores e ações equivalentes na mesma ordem de leitura e com dimensões compatíveis entre painéis.
+- **Simetria e alinhamento.** Dê a blocos pares ou equivalentes a mesma largura visual, margens internas e distância das bordas. Alinhe rótulos e conteúdos aos mesmos eixos. Em telas estreitas, mantenha a ordem de leitura e o espaçamento ao empilhar os blocos.
+- **Verificação antes do aceite.** Confira o painel no navegador na largura normal e na menor largura suportada. Valide os eixos, espaços, quebras de linha e estados relevantes com conteúdo real, além dos critérios de contraste acima.
+
 ### Feature → Deploy (mandatory)
 
 **Every completed feature or fix must trigger the full deploy flow below.** There is no "push code only" — shipping code without a release means Foundry users stay on the old version.

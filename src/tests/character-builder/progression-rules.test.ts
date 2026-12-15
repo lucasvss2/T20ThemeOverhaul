@@ -4,6 +4,8 @@ import { validSchools } from "@/character-builder/spell-schools";
 import { allowsMinorDevotee, minorDeities, minorDeity, minorDevotionMana } from "@/divindades/minor-catalog";
 import { spellAllowedByDevotion } from "@/divindades/minor-runtime";
 import { isBow } from "@/disparo-sublime";
+import { MODULE_ID } from "@/constants";
+import { COMPLICATION_POWER_FLAG, isComplicationPowerSuspended, qualifiesForClassComplicationPower } from "@/character-builder/complications";
 
 describe("progressão de conjuradores", () => {
     it("usa a progressão do Bardo para o Magimarcialista", () => {
@@ -21,6 +23,33 @@ describe("progressão de conjuradores", () => {
         expect(ageBand(80, "Elfo")?.name).toBe("Jovem");
         expect(ageBand(125, "Elfo")?.name).toBe("Adulto");
         expect(ageBand(9, "Goblin")?.name).toBe("Adolescente");
+    });
+});
+
+describe("poder extra de complicação de classe", () => {
+    it("mantém o poder exatamente na metade e volta a liberá-lo ao recuperar a proporção", () => {
+        expect(qualifiesForClassComplicationPower(2, 4)).toBe(true);
+        expect(qualifiesForClassComplicationPower(2, 5)).toBe(false);
+        expect(qualifiesForClassComplicationPower(3, 6)).toBe(true);
+        expect(qualifiesForClassComplicationPower(0, 0)).toBe(false);
+    });
+
+    it("usa o vínculo da ficha e reconhece a mesma classe se ela for readicionada pelo compêndio", () => {
+        const original = { id: "lutador", name: "Lutador", type: "classe", system: { niveis: 2 }, flags: { [MODULE_ID]: { characterSource: "class-uuid" } } };
+        const second = { id: "guerreiro", name: "Guerreiro", type: "classe", system: { niveis: 2 } };
+        const complication = { id: "firula", name: "Firula", type: "poder", system: { tipo: "complicacao" } };
+        const contents = [original, second, complication];
+        const actor = { items: { contents, get: (id: string) => contents.find(i => i.id === id) ?? null } };
+        const flags = { [MODULE_ID]: { [COMPLICATION_POWER_FLAG]: { complicationId: "firula", classId: "lutador", classSource: "class-uuid" } } };
+        const power = { flags, actor };
+        expect(isComplicationPowerSuspended(power)).toBe(false);
+        second.system.niveis = 3;
+        expect(isComplicationPowerSuspended(power)).toBe(true);
+        expect(isComplicationPowerSuspended({ flags: {}, actor })).toBe(false);
+        contents[0] = { ...original, id: "nova-copia", system: { niveis: 3 } };
+        expect(isComplicationPowerSuspended(power)).toBe(false);
+        contents.pop();
+        expect(isComplicationPowerSuspended(power)).toBe(true);
     });
 });
 

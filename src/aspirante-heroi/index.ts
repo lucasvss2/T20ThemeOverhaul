@@ -81,7 +81,7 @@ interface AspiranteItem {
     parent?: (ActorLike & { type?: string }) | null;
 }
 
-function buildAspiranteAE(attrKey: string, itemUuid: string): Record<string, unknown> {
+export function buildAspiranteAE(attrKey: string, itemUuid: string): Record<string, unknown> {
     return {
         name: `Aspirante a herói — +${ATTR_BONUS} ${attrLabel(attrKey)}`,
         icon: "icons/magic/life/heart-cross-blue.webp",
