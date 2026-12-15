@@ -25,7 +25,7 @@ export interface WynllaActor {
     system?: { attributes?: { conjuracao?: string }; atributos?: Record<string, { value?: number }> };
 }
 
-const arcaneClasses = new Set(["arcanista", "bardo", "magimarcialista"]);
+const arcaneClasses = new Set(["arcanista", "bardo", "magimarcialista", "mistico", "necromante"]);
 const divineClasses = new Set(["clerigo", "druida", "frade", "paladino"]);
 
 export function isWynllaPower(item: RuleItem | undefined): boolean {
@@ -38,10 +38,10 @@ export function canCastArcaneClass(name: string): boolean {
 
 export function isArcaneSpell(item: RuleItem, classNames: readonly string[] = []): boolean {
     if (item.type !== "magia") return false;
-    if (item.system?.tipo === "arc") return true;
-    if (item.system?.tipo !== "uni") return false;
     const acquiredAs = item.flags?.[MODULE_ID]?.spellTradition;
     if (acquiredAs === "arc" || acquiredAs === "div") return acquiredAs === "arc";
+    if (item.system?.tipo === "arc") return true;
+    if (item.system?.tipo !== "uni") return false;
     return classNames.some(canCastArcaneClass) && !classNames.some(name => divineClasses.has(normalize(name)));
 }
 
@@ -52,7 +52,7 @@ export function isWynllaSpellChoice(item: RuleItem, classNames: readonly string[
 function arcaneModifier(actor: WynllaActor, item: RuleItem, names: readonly string[]): number {
     const main = normalize(names.find(canCastArcaneClass) ?? "");
     const sorcerer = actor.items?.contents.some(entry => normalize(entry.name ?? "") === "caminho do arcanista: feiticeiro");
-    const defaultAbility = main === "arcanista" && !sorcerer ? "int" : main ? "car" : undefined;
+    const defaultAbility = main === "mistico" ? "sab" : main === "necromante" || main === "arcanista" && !sorcerer ? "int" : main ? "car" : undefined;
     const mixed = names.some(canCastArcaneClass) && names.some(name => divineClasses.has(normalize(name)));
     const configured = actor.system?.attributes?.conjuracao;
     const ability = mixed ? defaultAbility ?? configured : configured || item.system?.resistencia?.atributo || defaultAbility;

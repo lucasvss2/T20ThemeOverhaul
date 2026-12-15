@@ -45,6 +45,7 @@ import STYLES from "@/heranca-draconica/heranca-draconica.css?inline";
 const STYLES_ID = "t20-linhagem-draconica-styles";
 /** Flag no ATOR com o elemento escolhido (compartilhado pelas 3 versões). */
 const ELEMENT_FLAG = "linhagemDraconicaElement";
+export { ELEMENT_FLAG as LINHAGEM_DRACONICA_ELEMENT_FLAG };
 /** Flag nas AEs que criamos. */
 const AE_FLAG = "linhagemDraconica";
 
@@ -386,6 +387,7 @@ export function setupLinhagemDraconica(): void {
 
     Hooks.on("createItem", (...args: unknown[]) => {
         const item = args[0] as FoundryItem;
+        if ((args[1] as { t20BuilderLinhagem?: boolean } | undefined)?.t20BuilderLinhagem) return;
         const userId = args[2] as string | undefined;
         if (!isMine(userId)) return;
         if (item.parent?.type !== "character") return;

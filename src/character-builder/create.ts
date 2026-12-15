@@ -6,7 +6,7 @@ import { T20_SKILLS } from "@/hidden-test/skills";
 import { warn } from "@/utils/logging";
 import { CharacterCatalog, CUSTOM_ORIGIN, type CatalogEntry, type ItemSource } from "./catalog";
 import { ageBand, ageSummary, ATTRIBUTE_KEYS, ATTRIBUTES, classSkills, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, zeroAttributes, type Attribute } from "./rules";
-import { checklist, classAbilities, chooseLevel, entryOptions, powerChoices, value, values, type LevelChoice } from "./choices";
+import { checklist, classAbilities, chooseLevel, entryOptions, learnedSpells, learnedSpellTradition, powerChoices, value, values, type LevelChoice } from "./choices";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
 import { raceGrants, racialAttributeChoiceCount } from "./race-options";
 import { chooseAttributes, initialAttributeSelection, type AttributeMethod } from "./attribute-step";
@@ -21,6 +21,8 @@ import { emptyEquipment, equipmentAccount, equipmentForClass, isStartingEquipmen
 import { marketStep, startingEquipmentStep } from "./equipment-step";
 import { applyEquipmentUpgrades, emptyUpgrades, upgradeCost } from "./equipment-upgrades";
 import { finishStartingMoneyRoll } from "./equipment-roll";
+import { CLASS_DECISIONS_FLAG, classDecisionItems, classDecisionSteps, classDecisionTraining, decisionData, EMPTY_CLASS_DECISIONS, type ClassDecisions } from "./class-decisions";
+import { LINHAGEM_DRACONICA_ELEMENT_FLAG, readLinhagemElement, syncLinhagem } from "@/linhagem-draconica";
 
 export const CREATION_SETTING = "characterCreation";
 export interface CreationSettings { maxBase: number; variedAges: boolean; complications: boolean; attributeMethod: AttributeMethod; startingMoneyMultiplier: number }
@@ -58,7 +60,7 @@ export function creationSettings(): CreationSettings {
         startingMoneyMultiplier: multiplier >= 0 && Number.isSafeInteger(startingFunds(MAX_LEVEL, 0, multiplier)) ? multiplier : CREATION_DEFAULTS.startingMoneyMultiplier };
 }
 
-export async function embedCharacterItems(actor: CharacterActor, items: ItemSource[]): Promise<void> {
+export async function embedCharacterItems(actor: CharacterActor, items: ItemSource[], options: { t20BuilderLinhagem?: boolean } = {}): Promise<void> {
     if (!items.length) return;
     const legacy = (CONFIG as unknown as { ActiveEffect?: { legacyTransferral?: boolean } }).ActiveEffect?.legacyTransferral;
     const transferred = new Set<string>();
@@ -69,7 +71,7 @@ export async function embedCharacterItems(actor: CharacterActor, items: ItemSour
             transferred.add(String(effect._id));
         }
     }
-    await actor.createEmbeddedDocuments("Item", items.map(item => ({ ...item })), { keepId: true, keepEmbeddedIds: true });
+    await actor.createEmbeddedDocuments("Item", items.map(item => ({ ...item })), { keepId: true, keepEmbeddedIds: true, ...options });
     const ready = () => [...transferred].every(id => actor.effects?.contents.some(effect => effect.id === id));
     if (ready()) return;
     // The v13 legacy transfer writes Actor effects just after embedded Item creation.
@@ -84,6 +86,7 @@ export async function embedCharacterItems(actor: CharacterActor, items: ItemSour
 interface Draft {
     race: string;
     initial: string;
+    initialDecisions: ClassDecisions;
     origin: string;
     deity: string;
     base: number;
@@ -114,7 +117,7 @@ interface Draft {
 }
 
 const initialDraft = (method: AttributeMethod): Draft => ({
-    race: "", initial: "", origin: "", deity: "", base: 1, name: "", age: "", traits: zeroAttributes(), attributeSelection: initialAttributeSelection(method), racial: [],
+    race: "", initial: "", initialDecisions: EMPTY_CLASS_DECISIONS(), origin: "", deity: "", base: 1, name: "", age: "", traits: zeroAttributes(), attributeSelection: initialAttributeSelection(method), racial: [],
     alternatives: [], classSkills: [], extraSkills: [], versatile: [], versatilePower: "", originBenefits: [], originPowers: [], cosmopolitanPower: "", aspiranteAttribute: "", nativeWynlla: false, adultChoice: false, ageComplications: [], adultPower: "",
     complication: "", complicationPower: "", granted: [], equipment: emptyEquipment(), image: "", token: "",
 });
@@ -168,7 +171,10 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
     const aspirante = () => band()?.originLimit !== 0 && origin().powers.some(id => isAspiranteHeroiPoder(catalog.entries.get(id)));
     const stats = () => Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, draft.traits[key] + (Number(race().system.atributos?.[key]) || 0)
         + Number(draft.racial.includes(key)) + (band()?.attributes?.[key] ?? 0) + Number(aspirante() && draft.aspiranteAttribute === key)]));
-    const classPlan = () => initialClassSkills(klass());
+    const classPlan = () => {
+        const plan = initialClassSkills(klass());
+        return { ...plan, fixed: [...new Set([...plan.fixed, ...classDecisionTraining(catalog, draft.initialDecisions)])] };
+    };
     const classTrained = () => [...classPlan().fixed, ...draft.alternatives, ...draft.classSkills];
     const guaranteedTrained = () => [...classTrained(), ...draft.extraSkills, ...draft.versatile];
     const general = () => powerChoices(catalog, klass().name, 1, 1, new Set(), stats(), new Set(guaranteedTrained()),
@@ -189,13 +195,18 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
         title: `Criar personagem · ${label}`, back,
         content: cardPicker(key, label, options, options.some(option => option.value === draft[key]) ? draft[key] : ""),
         setup: wireCardPickers,
-        save(data) { draft[key] = value(data, key); },
+        save(data) {
+            const selected = value(data, key);
+            if (key === "initial" && draft.initial !== selected) draft.initialDecisions = EMPTY_CLASS_DECISIONS();
+            draft[key] = selected;
+        },
         validate() { if (!options.some(option => option.value === draft[key])) return `Selecione uma opção em ${label}.`; },
     });
 
     return [
         { show: async back => choose("race", "Raça", catalogCards(await raceOptions), back) },
         { show: back => choose("initial", "Classe inicial", catalogCards(catalog.list(entry => entry.type === "classe")), back) },
+        ...classDecisionSteps({ catalog, className: () => klass()?.name ?? "", level: () => 1, choices: () => draft.initialDecisions, title: "Criar personagem" }),
         { show: back => choose("origin", "Origem", [...catalog.origins].sort(([, a], [, b]) => a.name.localeCompare(b.name, "pt-BR")).map(([id, entry]) => {
             const trained = entry.skills.map(key => skills.find(skill => skill.value === key)?.label ?? key).join(", ");
             const powers = names(entry.powers);
@@ -424,39 +435,46 @@ export async function openCharacterCreator(): Promise<void> {
     const deity = catalog.deities.get(draft.deity)?.minor;
     const racials = raceGrants(race);
     const plans = new Map<string, number>([[draft.initial, 1]]);
-    const ids = new Set([...racials, ...draft.originPowers, draft.versatilePower, ...draft.ageComplications, draft.adultPower, draft.complication, draft.complicationPower, ...draft.granted, ...classAbilities(catalog, initial.name, 1)].filter(Boolean));
+    const ids = new Set([...racials, ...draft.originPowers, draft.versatilePower, ...draft.ageComplications, draft.adultPower, draft.complication, draft.complicationPower, ...draft.granted,
+        ...classAbilities(catalog, initial.name, 1), ...classDecisionItems(draft.initialDecisions)].filter(Boolean));
     const attrs = Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, draft.traits[key] + (Number(race.system.atributos?.[key]) || 0)
         + Number(draft.racial.includes(key)) + (band?.attributes?.[key] ?? 0) + Number(draft.aspiranteAttribute === key)]));
     const increases: Record<string, number> = {};
     const classPlan = initialClassSkills(initial);
-    const trained = new Set([...classPlan.fixed, ...draft.classSkills, ...draft.alternatives, ...draft.extraSkills, ...draft.versatile, ...draft.originBenefits.filter(id => id.startsWith("skill:")).map(id => id.slice(6))]);
+    const trained = new Set([...classPlan.fixed, ...classDecisionTraining(catalog, draft.initialDecisions), ...draft.classSkills, ...draft.alternatives, ...draft.extraSkills, ...draft.versatile, ...draft.originBenefits.filter(id => id.startsWith("skill:")).map(id => id.slice(6))]);
     if (draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!))) trained.add("guer");
     const spellTraditions = new Map<string, "arc" | "div">();
     const spellClasses = new Map<string, string>();
-    const spellSchools: Record<string, string[]> = {};
+    const spellSchools: Record<string, string[]> = draft.initialDecisions.schools ? { [normalize(initial.name)]: draft.initialDecisions.schools } : {};
+    const classDecisions: Record<string, ClassDecisions> = { [normalize(initial.name)]: draft.initialDecisions };
     const learn = (choice: LevelChoice) => {
-        for (const id of [choice.power, choice.path, ...choice.spells]) if (id) ids.add(id);
+        const spells = learnedSpells(choice);
+        for (const id of [choice.power, ...classDecisionItems(choice), choice.bonusPower, ...spells]) if (id) ids.add(id);
         const className = catalog.entries.get(choice.classId)?.name ?? "";
-        const casting = spellAllowance(className, plans.get(choice.classId) ?? 1);
-        if (casting) for (const id of choice.spells) {
-            spellTraditions.set(id, casting.type);
+        const classLevel = plans.get(choice.classId) ?? 1;
+        const casting = spellAllowance(className, classLevel);
+        if (casting) for (const id of spells) {
+            spellTraditions.set(id, learnedSpellTradition(choice, catalog, id, casting.type));
             spellClasses.set(id, normalize(className));
         }
+        if (classLevel === 1) for (const skill of classDecisionTraining(catalog, choice)) trained.add(skill);
+        const decisions = decisionData(choice);
+        if (Object.keys(decisions).length) classDecisions[normalize(className)] = { ...(classDecisions[normalize(className)] ?? EMPTY_CLASS_DECISIONS()), ...decisions };
         if (choice.schools?.length === 3) spellSchools[normalize(className)] = choice.schools;
         if (normalize(catalog.entries.get(choice.power)?.name ?? "") === "aumento de atributo" && choice.attribute) {
             attrs[choice.attribute]++;
             increases[choice.attribute] = (increases[choice.attribute] ?? 0) + 1;
         }
     };
-    const choices = (classCounts: ReadonlyMap<string, number>, level: number, options: Option[]) => chooseLevel({ catalog,
+    const choices = (classCounts: ReadonlyMap<string, number>, level: number, options: Option[], preselected?: LevelChoice) => chooseLevel({ catalog,
         classes: options, classCounts, level, known: new Set([...ids].map(id => normalize(catalog.entries.get(id)?.name ?? ""))), attrs, trained,
         title: `Criar personagem · Nível ${level} de ${final}`, lockPhysical: band?.lockPhysical,
         canCastArcane: [...spellTraditions.values()].includes("arc"),
-        schools: spellSchools, divineCircle: deity?.status,
+        schools: spellSchools, decisions: classDecisions, preselected, divineCircle: deity?.status,
         classAllowed: name => !isDivineClass(name) || availableDevotion(catalog, draft.deity, race.name, name),
     });
     if (spellAllowance(initial.name, 1) || normalize(initial.name) === "arcanista") {
-        const first = await choices(new Map(), 1, entryOptions([initial]));
+        const first = await choices(new Map(), 1, entryOptions([initial]), { ...draft.initialDecisions, classId: draft.initial, power: "", spells: [], attribute: "" });
         if (!first) return;
         learn(first);
     }
@@ -518,7 +536,7 @@ export async function openCharacterCreator(): Promise<void> {
         line => upgradeCost(line.entry, draft.equipment.upgrades.get(line.key) ?? emptyUpgrades()));
     const assemble = async () => {
         const selection = account();
-        const assembly = await prepareCharacter(catalog, draft, plans, [...ids], increases, band, spellTraditions, spellClasses, spellSchools, wynllaSpell);
+        const assembly = await prepareCharacter(catalog, draft, plans, [...ids], increases, band, spellTraditions, spellClasses, spellSchools, classDecisions, wynllaSpell);
         assembly.actorSource.system.dinheiro = startingCoins(selection.balance);
         const equipment = await Promise.all([...selection.kept, ...selection.purchases].map(async line => {
             const item = await catalog.item(line.entry.uuid);
@@ -581,7 +599,7 @@ interface CharacterAssembly {
     deityItem?: ItemSource;
 }
 
-async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: Map<string, number>, ids: string[], increases: Record<string, number>, band: ReturnType<typeof ageBand>, spellTraditions: ReadonlyMap<string, "arc" | "div">, spellClasses: ReadonlyMap<string, string>, spellSchools: Record<string, string[]>, wynllaSpell: string | null): Promise<CharacterAssembly> {
+async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: Map<string, number>, ids: string[], increases: Record<string, number>, band: ReturnType<typeof ageBand>, spellTraditions: ReadonlyMap<string, "arc" | "div">, spellClasses: ReadonlyMap<string, string>, spellSchools: Record<string, string[]>, classDecisions: Record<string, ClassDecisions>, wynllaSpell: string | null): Promise<CharacterAssembly> {
     const race = catalog.entries.get(draft.race)!;
     const initial = catalog.entries.get(draft.initial)!;
     const origin = catalog.origins.get(draft.origin)!;
@@ -656,6 +674,8 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
                 ...([...plans.values()].reduce((total, count) => total + count, 0) === 1 && draft.equipment.startingRoll ? { moneyRollId: draft.equipment.startingRoll.id } : {}),
                 ...(draft.attributeSelection.rolled ? { attributeRollId: draft.attributeSelection.rolled.id } : {}) },
             [CHARACTER_SCHOOLS_FLAG]: spellSchools,
+            [CLASS_DECISIONS_FLAG]: classDecisions,
+            ...(classDecisions.arcanista?.dragonElement ? { [LINHAGEM_DRACONICA_ELEMENT_FLAG]: classDecisions.arcanista.dragonElement } : {}),
             ...(spellSchools.magimarcialista ? { [MAGIMARCIAL_SCHOOLS_FLAG]: spellSchools.magimarcialista } : {}),
         } },
         system: { detalhes: { raca: race.name, origem: origin.name, divindade: deity?.name ?? "" },
@@ -708,7 +728,9 @@ async function persistCharacter({ actorSource, grants, deityItem }: CharacterAss
         // Create the native skill map first. Sending a partial `pericias` map
         // when creating the Actor would replace the default untrained skills.
         if (trained.size) await actor.update(skillTraining(trained));
-        await embedCharacterItems(actor, grants);
+        const dragonElement = readLinhagemElement(actor);
+        await embedCharacterItems(actor, grants, { t20BuilderLinhagem: Boolean(dragonElement) });
+        if (dragonElement) await syncLinhagem(actor);
         if (draft.aspiranteAttribute) {
             const aspirante = actor.items?.contents.find(isAspiranteHeroiPoder);
             if (aspirante) await applyAspirante(aspirante as Parameters<typeof applyAspirante>[0], draft.aspiranteAttribute);

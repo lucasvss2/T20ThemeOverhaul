@@ -118,8 +118,11 @@ export const CLASS_ABILITIES: Record<string, Record<number, string[]>> = {
     ladino: { 1: ["Ataque Furtivo", "Especialista"], 2: ["Evasão (Ladino)"], 4: ["Esquiva Sobrenatural (Ladino)"], 8: ["Olhos nas Costas"], 10: ["Evasão Aprimorada (Ladino)"], 20: ["A Pessoa Certa para o Trabalho"] },
     lutador: { 1: ["Briga", "Golpe Relâmpago"], 3: ["Casca Grossa"], 5: ["Golpe Cruel"], 10: ["Golpe Violento"], 20: ["Dono da Rua"] },
     magimarcialista: { 1: ["Cadência Magimarcial", "Magificação", "Magias (Magimarcialista)"], 2: ["Bravado Magimarcial"], 3: ["Dança Defensiva"], 7: ["Arte Sublime"], 20: ["Crescendo Vitorioso"] },
+    mistico: { 1: ["Afinidade", "Ataque Elemental", "Magias"], 2: ["Língua Primordial"], 3: ["Tradição Oral"], 4: ["Sexto Sentido"], 20: ["Comunhão Suprema"] },
+    necromante: { 1: ["Falar com Mortos", "Magias (Necromante)"], 2: ["Animar Cadáver"], 3: ["Necrologia"], 4: ["Distorção Necrótica"], 5: ["Necropotência"], 20: ["Domínio Sobre a Morte"] },
     nobre: { 1: ["Autoconfiança", "Espólio", "Orgulho"], 2: ["Riqueza"], 3: ["Gritar Ordens"], 5: ["Presença Aristocrática"], 7: ["Palavras Afiadas"], 20: ["Realeza"] },
     paladino: { 1: ["Abençoado", "Código do Herói", "Golpe Divino"], 2: ["Cura pelas Mãos"], 3: ["Aura Sagrada"], 20: ["Vingador Sagrado"] },
+    treinador: { 1: ["Direcionar", "Melhor Amigo"], 2: ["Domar Criatura"], 5: ["Treino Especializado"], 6: ["Sincronia de Combate"], 20: ["Sincronia Perfeita"] },
 };
 
 export const MARTIAL_CLASSES = new Set(["barbaro", "cacador", "cavaleiro", "clerigo", "guerreiro", "paladino"]);
@@ -127,15 +130,15 @@ export const HEAVY_CLASSES = new Set(["cavaleiro", "clerigo", "guerreiro", "pala
 
 export function classPowerGroup(name: string): string {
     const key = normalize(name);
-    return key === "magimarcialista" ? "bardo" : key;
+    return key === "magimarcialista" ? "bardo" : key === "necromante" ? "arcanista" : key;
 }
 
 export function spellAllowance(name: string, level: number): { type: "arc" | "div"; circle: number; count: number; schools?: boolean } | undefined {
     const caster = normalize(name);
-    if (["arcanista", "clerigo", "frade"].includes(caster)) {
-        return { type: caster === "arcanista" ? "arc" : "div", circle: Math.min(5, 1 + Math.floor((level - 1) / 4)), count: level === 1 ? 3 : 1 };
+    if (["arcanista", "necromante", "clerigo", "frade"].includes(caster)) {
+        return { type: ["arcanista", "necromante"].includes(caster) ? "arc" : "div", circle: Math.min(5, 1 + Math.floor((level - 1) / 4)), count: level === 1 ? 3 : 1 };
     }
-    if (["bardo", "magimarcialista", "druida"].includes(caster)) {
+    if (["bardo", "magimarcialista", "druida", "mistico"].includes(caster)) {
         const circle = level < 6 ? 1 : level < 10 ? 2 : level < 14 ? 3 : 4;
         return { type: caster === "druida" ? "div" : "arc", circle, count: level === 1 ? 2 : level % 2 === 0 ? 1 : 0, schools: true };
     }

@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { CharacterCatalog, type CatalogEntry } from "@/character-builder/catalog";
+import { classDecisionItems, classDecisionTraining, classPath, lineageOptions } from "@/character-builder/class-decisions";
+import { learnedSpells, spellFitsClass } from "@/character-builder/choices";
+
+function power(name: string, subtype: string, category = "ability"): CatalogEntry {
+    return { uuid: name, name, subtype, category, type: "poder", source: "Jogo do Ano", system: {} };
+}
+
+function catalogWith(...entries: CatalogEntry[]): CharacterCatalog {
+    const catalog = new CharacterCatalog();
+    for (const entry of entries) catalog.entries.set(entry.uuid, entry);
+    return catalog;
+}
+
+describe("decisões de habilidades de classe", () => {
+    it("oferece apenas as escolhas da classe no nível dela em que são adquiridas", () => {
+        const catalog = catalogWith(power("Caminho do Arcanista: Feiticeiro", "Arcanista"), power("Caminho do Cavaleiro: Bastião", "Cavaleiro"),
+            power("Caminho do Cavaleiro: Montaria", "Cavaleiro"), power("Bênção da Justiça: Égide Sagrada", "Paladino"),
+            power("Bênção da Justiça: Montaria Sagrada", "Paladino"), power("Lorde: Caminho do Governante", "Vassalo"));
+        expect(classPath(catalog, "Arcanista", 1)?.entries).toHaveLength(1);
+        expect(classPath(catalog, "Arcanista", 2)).toBeUndefined();
+        expect(classPath(catalog, "Cavaleiro", 4)).toBeUndefined();
+        expect(classPath(catalog, "Cavaleiro", 5)?.entries).toHaveLength(2);
+        expect(classPath(catalog, "Paladino", 5)?.entries).toHaveLength(2);
+        expect(classPath(catalog, "Vassalo", 9)?.entries).toHaveLength(1);
+    });
+
+    it("usa as heranças básicas e inclui o treino concedido pela escolha", () => {
+        const catalog = catalogWith(power("Linhagem Feérica Básica", "Arcanista"), power("Linhagem Feérica Aprimorada", "Arcanista"),
+            power("Linhagem Abençoada Básica", "Arcanista", "classe"), power("Linhagem Rubra", "Arcanista"));
+        const choice = { path: "Caminho do Arcanista: Feiticeiro", lineage: "Linhagem Feérica Básica" };
+        expect(lineageOptions(catalog).map(entry => entry.name)).toEqual(["Linhagem Abençoada Básica", "Linhagem Feérica Básica"]);
+        expect(classDecisionItems(choice)).toEqual([choice.path, choice.lineage]);
+        expect(classDecisionTraining(catalog, choice)).toEqual(["enga"]);
+        expect(classDecisionTraining(catalog, { path: "", affinity: "terra" })).toEqual(["inve"]);
+    });
+});
+
+describe("magias das escolhas de classe", () => {
+    const spell = (school: string, category: string, circle = 1): CatalogEntry => ({
+        ...power("Magia", "", category), type: "magia", system: { escola: school, circulo: circle },
+    });
+
+    it("aplica círculo, escolas, Necromante e Linhagem Abençoada ao catálogo de magias", () => {
+        expect(spellFitsClass(spell("evo", "arc"), "arc", 1, "necromante", "")).toBe(false);
+        expect(spellFitsClass(spell("nec", "div"), "arc", 1, "necromante", "")).toBe(true);
+        expect(spellFitsClass(spell("nec", "div"), "arc", 1, "feiticeiro", "")).toBe(false);
+        expect(spellFitsClass(spell("abj", "div"), "arc", 2, "feiticeiro", "linhagem abencoada basica")).toBe(true);
+        expect(spellFitsClass(spell("abj", "div", 2), "arc", 2, "feiticeiro", "linhagem abencoada basica")).toBe(false);
+        expect(spellFitsClass(spell("abj", "uni"), "arc", 1, "", "", ["enc", "tra", "ilu"])).toBe(false);
+        expect(spellFitsClass(spell("abj", "arc", 2), "arc", 1, "mago", "")).toBe(false);
+    });
+
+    it("inclui magia automática e magia adicional sem duplicar o item na ficha", () => {
+        expect(learnedSpells({ classId: "1", attribute: "", power: "", path: "", spells: ["magia1", "magia2"],
+            automaticSpells: ["automatica", "magia2"], bonusSpell: "bonus" })).toEqual(["magia1", "magia2", "automatica", "bonus"]);
+    });
+});
