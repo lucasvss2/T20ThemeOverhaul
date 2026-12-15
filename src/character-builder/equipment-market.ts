@@ -42,17 +42,36 @@ export function sourceBook(entry: CatalogEntry): string {
 }
 
 const magicEquipmentPack = "Compendium.tormenta20.equipamentos-magicos.";
-const attackOnlyWeapons = new Set(["ataque desarmado", "escudo leve (arma)", "escudo pesado (arma)"]);
+
+// Jogo do Ano, tabelas 3-3 e 3-5. O compêndio também guarda documentos de ataque e esotéricos do tipo arma.
+const simpleMelee = ["Adaga", "Espada curta", "Foice", "Clava", "Lança", "Maça", "Bordão", "Pique", "Tacape"];
+const standardWeapons = {
+    simples: [...simpleMelee, "Azagaia", "Besta leve", "Funda", "Arco curto"],
+    marcial: ["Machadinha", "Cimitarra", "Espada longa", "Florete", "Machado de batalha", "Mangual", "Martelo de guerra", "Picareta", "Tridente",
+        "Alabarda", "Alfange", "Gadanho", "Lança montada", "Machado de guerra", "Marreta", "Montante", "Arco longo", "Besta pesada"],
+    exotica: ["Chicote", "Espada bastarda", "Katana", "Machado anão", "Corrente de espinhos", "Machado táurico", "Rede"],
+    fogo: ["Pistola", "Mosquete"],
+};
+const weaponTable = new Map(Object.entries(standardWeapons).flatMap(([proficiency, names]) => names.map(name => [normalize(name), proficiency] as const)));
+const meleeTable = new Set(simpleMelee.map(normalize));
+const armorTable = new Set(["Armadura acolchoada", "Armadura de couro", "Couro batido", "Gibão de peles", "Couraça", "Brunea",
+    "Cota de malha", "Loriga segmentada", "Meia armadura", "Armadura completa", "Escudo leve", "Escudo pesado"].map(normalize));
+const armorCategories = new Set(["leve", "pesada", "escudo"]);
+
+const weaponProficiency = (entry: CatalogEntry) => entry.type === "arma" ? weaponTable.get(normalize(entry.name)) : undefined;
+const isArcaneStaff = (entry: CatalogEntry) => normalize(entry.name) === "cajado arcano";
 
 export function isStartingEquipment(entry: CatalogEntry): boolean {
     const core = normalize(entry.source).includes("jogo do ano")
         || (entry.uuid.startsWith("Compendium.tormenta20.equipamentos.Item.") && entry.source === "Equipamentos");
     return core && ![entry.uuid, entry.compendiumSource].some(uuid => uuid?.startsWith(magicEquipmentPack))
         && !Object.values(entry.system.upgrades ?? {}).some(Boolean)
-        && !(entry.type === "arma" && attackOnlyWeapons.has(normalize(entry.name)));
+        && (entry.type !== "arma" || weaponProficiency(entry) != null)
+        && (entry.type !== "equipamento" || !armorCategories.has(entry.category) || armorTable.has(normalize(entry.name)));
 }
 
 export function equipmentCategory(entry: CatalogEntry): string {
+    if (isArcaneStaff(entry)) return "Esotéricos";
     if (entry.type === "arma") return "Armas";
     switch (entry.category) {
         case "leve": case "pesada": return "Armaduras";
@@ -73,7 +92,7 @@ export function equipmentSummary(entry: CatalogEntry): string {
     const stats: string[] = [];
     const damage = entry.system.rolls?.find((roll: { type: string }) => roll.type === "dano")?.parts?.[0]?.[0];
     if (entry.type === "arma" && damage) stats.push(`Dano ${damage}`);
-    if (entry.system.proficiencia) stats.push(String(entry.system.proficiencia));
+    if (entry.system.proficiencia && !isArcaneStaff(entry)) stats.push(String(entry.system.proficiencia));
     if (Number(entry.system.qtd) > 1) stats.push(`${entry.system.qtd} por lote`);
     if (entry.system.espacos != null) stats.push(`${entry.system.espacos} esp.`);
     return stats.join(" · ");
@@ -99,14 +118,14 @@ export function equipmentForClass(stock: CatalogEntry[], className: string, extr
     const name = normalize(className);
     const origin = normalize(originName);
     const heavy = HEAVY_CLASSES.has(name);
-    const simple = core.filter(entry => entry.type === "arma" && entry.system.proficiencia === "simples");
-    const martial = core.filter(entry => entry.type === "arma" && entry.system.proficiencia === "marcial");
+    const simple = core.filter(entry => weaponProficiency(entry) === "simples");
+    const martial = core.filter(entry => weaponProficiency(entry) === "marcial");
     const armor = new Set(["armadura de couro", "couro batido", "gibao de peles", ...(heavy ? ["brunea"] : [])]);
     const named = (...names: string[]) => core.filter(entry => names.some(name => normalize(name) === normalize(entry.name)));
     const originChoices: Record<string, CatalogEntry[]> = {
         "amigo dos animais": named("Cão de caça", "Cavalo", "Pônei", "Trobo"), artista: named("Estojo de Disfarces", "Instrumento Musical"),
-        capanga: simple.filter(entry => !entry.system.alcance || entry.system.alcance === "toque"), criminoso: named("Estojo de Disfarces", "Gazua"),
-        gladiador: core.filter(entry => entry.type === "arma" && ["marcial", "exotica"].includes(entry.system.proficiencia)),
+        capanga: simple.filter(entry => meleeTable.has(normalize(entry.name))), criminoso: named("Estojo de Disfarces", "Gazua"),
+        gladiador: [...martial, ...core.filter(entry => weaponProficiency(entry) === "exotica")],
         guarda: martial, membro: [...named("Instrumentos de Ofício"), ...simple],
         selvagem: simple, soldado: martial, trabalhador: named("Maça", "Lança"),
     };
