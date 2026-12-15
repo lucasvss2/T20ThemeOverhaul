@@ -36,6 +36,7 @@
 
 import { log, warn } from "@/utils/logging";
 import { SYSTEM_ID } from "@/constants";
+import { desertorAttackBonus, isBastardSword, isDesertor } from "@/atlas/desertor";
 
 const PENALIDADE_ATAQUE = "-5";
 
@@ -50,6 +51,7 @@ interface ProfItem {
     name?:   string;
     system?: ProfItemSystem;
     actor?:  ProfActor | null;
+    _stats?: { compendiumSource?: string | null };
 }
 interface ProfActor {
     type?: string;
@@ -58,10 +60,10 @@ interface ProfActor {
             profArmas?:     { value?: string[] | string; custom?: string };
             profArmaduras?: { value?: string[] | string };
         };
-        pericias?: Record<string, { atributo?: string; pda?: boolean }>;
+        pericias?: Record<string, { atributo?: string; pda?: boolean; treinado?: boolean }>;
     };
     itemTypes?: { equipamento?: ProfItem[] };
-    items?: { contents: Array<{ type?: string; name?: string; system?: { subtipo?: string } }> };
+    items?: { contents: Array<ProfItem & { system?: ProfItemSystem & { subtipo?: string } }> };
 }
 
 /** Normaliza nomes (lowercase, sem acentos) para comparação tolerante. */
@@ -85,7 +87,9 @@ export function getActorWeaponProfs(actor: ProfActor | null | undefined): Set<st
 
 /** Proficiências de armadura do ator (lev/pes/esc). */
 export function getActorArmorProfs(actor: ProfActor | null | undefined): Set<string> {
-    return toSet(actor?.system?.tracos?.profArmaduras?.value);
+    const profs = toSet(actor?.system?.tracos?.profArmaduras?.value);
+    if (actor?.items?.contents.some(isDesertor)) profs.add("esc");
+    return profs;
 }
 
 /** Ataque desarmado ou arma natural? (proficiência universal de toda criatura). */
@@ -147,6 +151,7 @@ export function isWeaponProficient(actor: ProfActor | null | undefined, item: Pr
     const prof = item.system?.proficiencia;
     if (!prof) return true;
     if (getActorWeaponProfs(actor).has(prof)) return true;
+    if (isBastardSword(item) && actor.items?.contents.some(isDesertor)) return true;
     if (prof === "fogo" && actor.items?.contents.some(i => {
         const name = normalizeName(i.name ?? "");
         return i.type === "poder" && (name === "vanguardista" || name.startsWith("tradicao de ayrelynn"));
@@ -222,7 +227,7 @@ type ItemProto = { getAttackToHit?: GetAttackToHit; _t20ProfWeaponPatched?: bool
 /** Modelo de dados (system) com `pericias` e `parent` (o ator dono). */
 interface CreatureDataLike {
     parent?: ProfActor | null;
-    pericias?: Record<string, { atributo?: string; pda?: boolean }>;
+    pericias?: Record<string, { atributo?: string; pda?: boolean; treinado?: boolean }>;
 }
 type PrepareSkills = (this: CreatureDataLike, opts?: unknown) => unknown;
 type CreatureProto = { prepareSkills?: PrepareSkills; _t20ProfArmorPatched?: boolean };
@@ -241,6 +246,10 @@ function patchWeaponPenalty(): void {
         try {
             if (result?.parts && !isWeaponProficient(this.actor, this)) {
                 result.parts.push(PENALIDADE_ATAQUE);
+            }
+            if (result?.parts && this.actor?.type === "character") {
+                const bonus = desertorAttackBonus(this.actor.items?.contents ?? [], Boolean(safeGetSetting("equipmentSlots")));
+                if (bonus) result.parts.push(String(bonus));
             }
         } catch (err) {
             warn(`proficiencia: penalidade de ataque abortada:`, err);
@@ -269,6 +278,9 @@ function patchArmorPenalty(): void {
     proto.prepareSkills = function (this: CreatureDataLike, opts?: unknown) {
         try {
             const actor = this.parent;
+            if (actor?.type === "character" && this.pericias?.guer && actor.items?.contents.some(isDesertor)) {
+                this.pericias.guer.treinado = true;
+            }
             if (actor?.type === "character" && hasNonProficientArmorEquipped(actor)) {
                 broadenArmorPenaltyToStrDexSkills(this.pericias);
             }

@@ -29,7 +29,7 @@ function wireControls(root: HTMLElement): void {
             if (!result) return;
             const normalize = (str: string) => str.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
             const term = normalize(search.value.trim());
-            for (const option of result.options) option.hidden = !!option.value && !option.selected && !normalize(option.text).includes(term);
+            for (const option of result.options) option.hidden = !!option.value && (option.disabled || !option.selected && !normalize(option.text).includes(term));
         });
     }
     for (const group of root.querySelectorAll<HTMLElement>("[data-check-limit]")) {

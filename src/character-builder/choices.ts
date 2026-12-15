@@ -1,6 +1,7 @@
 import { CharacterCatalog, type CatalogEntry } from "./catalog";
 import { checkboxes, escapeHtml, select, step, type Option } from "./dialog";
 import { ATTRIBUTE_KEYS, ATTRIBUTES, CLASS_ABILITIES, normalize, spellAllowance } from "./rules";
+import { canCastArcaneClass, isWynllaPower } from "@/atlas/wynlla-rules";
 
 export const entryOptions = (entries: CatalogEntry[]): Option[] => entries.map(entry => ({ value: entry.uuid, label: entry.name, source: entry.source }));
 export const value = (data: FormData, key: string): string => String(data.get(key) ?? "");
@@ -59,6 +60,7 @@ export async function chooseLevel(args: {
     attrs: Record<string, number>;
     trained: Set<string>;
     title: string;
+    canCastArcane?: boolean;
     lockPhysical?: boolean;
     draft?: LevelChoice;
     close?: string;
@@ -77,7 +79,9 @@ export async function chooseLevel(args: {
         const abilities = classAbilities(catalog, className, classLevel).map(id => catalog.entries.get(id)?.name).filter(Boolean);
         const allowance = spellAllowance(className, classLevel);
         const spells = allowance?.count ? catalog.list(entry => (entry.type === "magia") && Number(entry.system.circulo) <= allowance.circle && (allowance.type === "uni" || [allowance.type, "uni"].includes(entry.category)) && !known.has(normalize(entry.name))) : [];
-        const powers = pane === 2 && classLevel > 1 ? powerChoices(catalog, className, classLevel, level, known, attrs, args.trained) : [];
+        const eligibleForWynlla = args.canCastArcane || canCastArcaneClass(className) && spells.some(spell => Number(spell.system.circulo) === 1);
+        const powers = pane === 2 && classLevel > 1 ? powerChoices(catalog, className, classLevel, level, known, attrs, args.trained,
+            entry => !isWynllaPower(entry) || Boolean(eligibleForWynlla)) : [];
         const pathOptions = classLevel === 1 && normalize(className) === "arcanista" ? catalog.list(entry => entry.category === "ability" && /^caminho do arcanista:/.test(normalize(entry.name)))
             : classLevel === 5 && normalize(className) === "cavaleiro" ? catalog.list(entry => entry.category === "ability" && /^caminho do cavaleiro:/.test(normalize(entry.name)))
             : classLevel === 5 && normalize(className) === "paladino" ? catalog.list(entry => entry.category === "ability" && /^bencao da justica:/.test(normalize(entry.name))) : [];

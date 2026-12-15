@@ -1,4 +1,6 @@
 import { MODULE_ID } from "@/constants";
+import { chooseWynllaSpell } from "@/atlas/wynlla";
+import { canCastArcaneClass, isWynllaPower, isWynllaSpellChoice, WYNLLA_SPELL_FLAG } from "@/atlas/wynlla-rules";
 import { T20Overlay } from "@/overlay/T20Overlay";
 import { warn } from "@/utils/logging";
 import { CharacterCatalog } from "./catalog";
@@ -103,7 +105,7 @@ function itemId(seed: string, number: number): string {
     return `${seed.slice(0, 12)}${number.toString(36).padStart(4, "0")}`;
 }
 
-async function applyAdvance(actor: CharacterActor, request: Request, catalog: CharacterCatalog, choice: LevelChoice, owned: Map<string, FoundryItem>): Promise<void> {
+async function applyAdvance(actor: CharacterActor, request: Request, catalog: CharacterCatalog, choice: LevelChoice, owned: Map<string, FoundryItem>): Promise<boolean> {
     const current = stored()[actor.id];
     if (!current || current.id !== request.id || !accessible(actor, current)) throw new Error("A ficha mudou desde o aviso. Peça ao mestre um novo Level UP!!!.");
     const selected = catalog.entries.get(choice.classId);
@@ -118,6 +120,21 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
     const pm = { current: Number(native?.pm?.value ?? 0), max: Number(native?.pm?.max ?? 0) };
     const originalAttribute = Number((actor.system?.atributos?.[attr] as { base?: number } | undefined)?.base ?? 0);
     const added = await Promise.all(ids.map(async (id, i) => ({ ...await catalog.item(id), _id: itemId(request.id, i + 1) })));
+    for (const item of added) if (item.type === "magia") {
+        item.flags = { ...item.flags, [MODULE_ID]: { ...item.flags?.[MODULE_ID], spellTradition: canCastArcaneClass(className) ? "arc" : "div" } };
+    }
+    const wynlla = added.find(isWynllaPower);
+    if (wynlla) {
+        const classes = [...classItems(actor).map(item => item.name), className];
+        const options = [
+            ...(actor.items?.contents ?? []).filter(item => isWynllaSpellChoice(item, classes)).map(item => ({ value: item.id, label: item.name })),
+            ...added.filter(item => isWynllaSpellChoice(item, classes)).map(item => ({ value: item._id, label: item.name })),
+        ];
+        if (!options.length) throw new Error("Presente de Wynlla exige uma magia arcana conhecida de 1º círculo.");
+        const chosen = await chooseWynllaSpell(options);
+        if (!chosen) return false;
+        wynlla.flags = { ...wynlla.flags, [MODULE_ID]: { ...wynlla.flags?.[MODULE_ID], [WYNLLA_SPELL_FLAG]: chosen } };
+    }
     if (!existing) {
         const source = await catalog.item(choice.classId);
         added.push({ ...source, _id: itemId(request.id, 0), system: { ...source.system, niveis: 1, inicial: false } });
@@ -154,6 +171,7 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
     }
     refreshSheets();
     ui.notifications.info(`${actor.name} subiu para o nível ${actor.nivel}.`);
+    return true;
 }
 
 async function openProgression(actor: CharacterActor, request: Request, announce: boolean): Promise<void> {
@@ -192,16 +210,17 @@ async function openProgression(actor: CharacterActor, request: Request, announce
         const details = actor.system?.detalhes as { raca?: string } | undefined;
         const band = metadata?.ageBand && metadata.age != null ? ageBand(metadata.age, details?.raca ?? "") : undefined;
         const known = new Set((actor.items?.contents ?? []).map(item => normalize(item.name)));
+        const classNames = classItems(actor).map(item => item.name);
         const choice = await chooseLevel({ catalog, classes: available, classCounts: counts, level: request.level + 1,
             known, attrs: Object.fromEntries(Object.entries(actor.system?.atributos ?? {}).map(([key, data]) => [key, Number(data.value ?? 0)])),
             trained: new Set(Object.entries(actor.system?.pericias ?? {}).filter(([, skill]) => (skill as { treinado?: boolean }).treinado).map(([key]) => key)),
             title: `${actor.name} · Nível ${request.level + 1}`, close: "Fazer mais tarde", draft, lockPhysical: band?.lockPhysical,
+            canCastArcane: actor.items?.contents.some(item => isWynllaSpellChoice(item, classNames)),
         });
         if (!choice) return;
         const apply = () => applyAdvance(actor, request, catalog, choice, owned);
-        if (navigator.locks) await navigator.locks.request(`${MODULE_ID}:${actor.uuid}:${request.id}`, apply);
-        else await apply();
-        drafts.delete(request.id);
+        const advanced = navigator.locks ? await navigator.locks.request(`${MODULE_ID}:${actor.uuid}:${request.id}`, apply) : await apply();
+        if (advanced) drafts.delete(request.id);
     } catch (error) {
         warn("Level UP: a progressão não foi concluída", error);
         ui.notifications.error(error instanceof Error ? error.message : "Não foi possível concluir a subida de nível.");
