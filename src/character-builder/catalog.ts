@@ -1,5 +1,6 @@
 import { MODULE_ID } from "@/constants";
 import { warn } from "@/utils/logging";
+import { minorDeities, minorDeity, type MinorDeity } from "@/divindades/minor-catalog";
 import { normalize } from "./rules";
 
 export interface CatalogEntry {
@@ -102,7 +103,7 @@ function fromIndex(item: PackIndex, uuid: string, label: string): CatalogEntry {
 export class CharacterCatalog {
     readonly entries = new Map<string, CatalogEntry>();
     readonly origins = new Map<string, { name: string; source: string; skills: string[]; powers: string[]; regional: boolean }>();
-    readonly deities = new Map<string, { name: string; source: string; powers: string[]; record?: string; minor: boolean }>();
+    readonly deities = new Map<string, { name: string; source: string; powers: string[]; record?: string; minor?: MinorDeity }>();
 
     async load(): Promise<void> {
         const native = game as unknown as { items?: { contents: ItemDocument[] }; packs?: { contents: ItemPack[] } };
@@ -178,19 +179,16 @@ export class CharacterCatalog {
         const granted = this.list(entry => entry.type === "poder" && entry.category === "concedido");
         for (const entry of this.list(item => Boolean(item.flags?.[MODULE_ID]?.divindade))) {
             const flag = entry.flags?.[MODULE_ID]?.divindade as { nome?: string; poderes?: string[] };
-            this.deities.set(normalize(flag.nome ?? entry.name), { name: flag.nome ?? entry.name, source: entry.source, record: entry.uuid, minor: false, powers: granted.filter(power => flag.poderes?.some(name => normalize(name) === normalize(power.name))).map(power => power.uuid) });
+            const name = flag.nome ?? entry.name;
+            const minor = minorDeity(name);
+            this.deities.set(normalize(minor?.name ?? name), { name: minor?.name ?? name, source: entry.source, record: entry.uuid, minor, powers: granted.filter(power => flag.poderes?.some(name => normalize(name) === normalize(power.name))).map(power => power.uuid) });
         }
-        for (const power of granted) {
-            const isMinor = /guia-de-deuses-menores/.test(power.uuid) || /^(gwendolynn|mauziell|tibar)\b/.test(normalize(power.subtype));
-            if (!isMinor || !power.subtype) continue;
-            const name = power.subtype.split(",")[0].trim();
-            const key = normalize(name);
+        for (const minor of minorDeities) {
+            const key = normalize(minor.name);
+            const power = this.entries.get(minor.powerUuid) ?? granted.find(power => minorDeity(power.subtype) === minor);
             const found = this.deities.get(key);
-            if (found) {
-                if (found.minor) found.powers.push(power.uuid);
-            } else this.deities.set(key, { name, source: power.source, minor: true, powers: [power.uuid] });
+            if (!power) continue;
+            this.deities.set(key, { name: minor.name, source: minor.source, record: found?.record, minor, powers: [power.uuid] });
         }
-        const freedom = granted.find(power => normalize(power.name) === "liberdade irrestrita" && /npcs/.test(power.uuid));
-        if (freedom) this.deities.set("gwendolynn", { name: "Gwendolynn", source: "Deuses de Arton, p. 231", minor: true, powers: [freedom.uuid] });
     }
 }

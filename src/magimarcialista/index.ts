@@ -140,8 +140,10 @@ export function isAttack(item: Item): boolean {
 }
 
 export function classSpell(item: Item): boolean {
-    if (item.type !== "magia" || item.system.tipo !== "arc" || !item.actor) return false;
-    if (item.flags?.[MODULE_ID]?.[TEMP_SPELL_FLAG]) return false;
+    const flags = item.flags?.[MODULE_ID];
+    if (item.type !== "magia" || !item.actor || flags?.[TEMP_SPELL_FLAG]) return false;
+    if (item.system.tipo !== "arc" && !(item.system.tipo === "uni" && flags?.spellTradition === "arc")) return false;
+    if (flags?.builderSpellClass && flags.builderSpellClass !== "magimarcialista") return false;
     const level = classLevel(item.actor);
     if (!level || !item.actor.items.contents.some(spell => spell.id === item.id && spell.type === "magia")) return false;
     const schools = selectedSchools(item.actor);

@@ -6,6 +6,7 @@ import { escapeHtml, numberField, step } from "./dialog";
 import { value } from "./choices";
 import { DEFAULT_LEVEL_UP_SOUND, LEVEL_UP_SOUND, notifyLevelUp, setupProgression } from "./progression";
 import { MAX_LEVEL } from "./rules";
+import { setupMinorDevotion } from "@/divindades/minor-runtime";
 
 function report(error: unknown): void {
     warn("Criador de personagens", error);
@@ -53,4 +54,5 @@ export function setupCharacterBuilder(): void {
         onClick: () => notifyLevelUp().catch(report),
     });
     setupProgression();
+    setupMinorDevotion();
 }

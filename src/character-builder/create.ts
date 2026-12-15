@@ -8,6 +8,10 @@ import { CharacterCatalog, CUSTOM_ORIGIN, type CatalogEntry, type ItemSource } f
 import { ageBand, ageSummary, ATTRIBUTE_COST, ATTRIBUTE_KEYS, ATTRIBUTES, classSkills, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, type Attribute } from "./rules";
 import { checklist, classAbilities, chooseLevel, entryOptions, powerChoices, value, values, type LevelChoice } from "./choices";
 import { escapeHtml, numberField, select, step, walk, type Option, type Step } from "./dialog";
+import { CHARACTER_SCHOOLS_FLAG, MAGIMARCIAL_SCHOOLS_FLAG } from "./spell-schools";
+import { allowsMinorDevotee, CETTE_OBLIGATIONS, isDivineClass } from "@/divindades/minor-catalog";
+import { hasClass, worshipedMinorDeity } from "@/divindades/minor-runtime";
+import { applyAspirante, ASPIRANTE_ATTRIBUTE_FLAG, isAspiranteHeroiPoder } from "@/aspirante-heroi";
 
 export const CREATION_SETTING = "characterCreation";
 export interface CreationSettings { maxBase: number; variedAges: boolean; complications: boolean }
@@ -80,6 +84,8 @@ interface Draft {
     versatilePower: string;
     originBenefits: string[];
     originPowers: string[];
+    cosmopolitanPower: string;
+    aspiranteAttribute: string;
     nativeWynlla: boolean;
     adultChoice: boolean;
     ageComplications: string[];
@@ -94,7 +100,7 @@ interface Draft {
 
 const initialDraft = (): Draft => ({
     race: "", initial: "", origin: "", deity: "", base: 1, name: "", age: "", traits: { for: 2, des: 1, con: 2, int: 1, sab: 0, car: 0 }, racial: [],
-    alternatives: [], classSkills: [], extraSkills: [], versatile: [], versatilePower: "", originBenefits: [], originPowers: [], nativeWynlla: false, adultChoice: false, ageComplications: [], adultPower: "",
+    alternatives: [], classSkills: [], extraSkills: [], versatile: [], versatilePower: "", originBenefits: [], originPowers: [], cosmopolitanPower: "", aspiranteAttribute: "", nativeWynlla: false, adultChoice: false, ageComplications: [], adultPower: "",
     complication: "", complicationPower: "", granted: [], equipment: [], image: "", token: "",
 });
 
@@ -104,6 +110,22 @@ const excluding = (options: Option[], excluded: Iterable<string>) => {
     return options.filter(option => !used.has(option.value));
 };
 const unique = (entries: string[]) => new Set(entries).size === entries.length;
+const isCosmopolitan = (entry: CatalogEntry | undefined) => entry?.category === "origem" && normalize(entry.name) === "cosmopolita";
+function initialClassSkills(entry: CatalogEntry) {
+    if (normalize(entry.name) === "magimarcialista") return {
+        fixed: ["atua", "luta"], alternatives: [],
+        choices: ["acro", "atle", "cava", "conh", "dipl", "enga", "fort", "guer", "inic", "joga", "mist", "refl"], count: 6,
+    };
+    return classSkills(entry.system.pericias?.inatas ?? "", Number(entry.system.pericias?.numero ?? 0));
+}
+
+function availableDevotion(catalog: CharacterCatalog, deity: string, race: string, className: string): boolean {
+    const minor = catalog.deities.get(deity)?.minor;
+    if (!minor) return true;
+    if (!allowsMinorDevotee(minor, race, className)) return false;
+    return normalize(className) !== "paladino" || !(game.actors?.contents ?? []).some(actor =>
+        hasClass(actor, "paladino") && worshipedMinorDeity(actor)?.name === minor.name);
+}
 
 function raceGrants(race: CatalogEntry): string[] {
     return (race.system.grants ?? []).flatMap((grant: { choices?: Array<{ uuid: string }> }) => (grant.choices ?? []).map(choice => choice.uuid));
@@ -131,8 +153,10 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
     const klass = () => catalog.entries.get(draft.initial)!;
     const origin = () => catalog.origins.get(draft.origin)!;
     const band = () => settings.variedAges && draft.age !== "" ? ageBand(Number(draft.age), race().name) : undefined;
-    const stats = () => Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, draft.traits[key] + (Number(race().system.atributos?.[key]) || 0) + Number(draft.racial.includes(key)) + (band()?.attributes?.[key] ?? 0)]));
-    const classPlan = () => classSkills(klass().system.pericias?.inatas ?? "", Number(klass().system.pericias?.numero ?? 0));
+    const aspirante = () => band()?.originLimit !== 0 && origin().powers.some(id => isAspiranteHeroiPoder(catalog.entries.get(id)));
+    const stats = () => Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, draft.traits[key] + (Number(race().system.atributos?.[key]) || 0)
+        + Number(draft.racial.includes(key)) + (band()?.attributes?.[key] ?? 0) + Number(aspirante() && draft.aspiranteAttribute === key)]));
+    const classPlan = () => initialClassSkills(klass());
     const classTrained = () => [...classPlan().fixed, ...draft.alternatives, ...draft.classSkills];
     const guaranteedTrained = () => [...classTrained(), ...draft.extraSkills, ...draft.versatile];
     const general = () => powerChoices(catalog, klass().name, 1, 1, new Set(), stats(), new Set(guaranteedTrained()),
@@ -145,9 +169,29 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
                 ${select("origin", "Origem", [...catalog.origins].sort(([, a], [, b]) => a.name.localeCompare(b.name, "pt-BR")).map(([id, entry]) => ({ value: id, label: entry.name, source: entry.source })), draft.origin, { required: true, search: true })}
                 ${select("deity", "Divindade", [...catalog.deities].sort(([, a], [, b]) => a.name.localeCompare(b.name, "pt-BR")).map(([id, entry]) => ({ value: id, label: entry.name, source: entry.source })), draft.deity, { search: true })}
                 ${numberField("base", "Nível-base", draft.base, 1, settings.maxBase)}`,
+            setup(root) {
+                const raceField = root.querySelector<HTMLSelectElement>("[name=race]");
+                const classField = root.querySelector<HTMLSelectElement>("[name=class]");
+                const deities = root.querySelector<HTMLSelectElement>("[name=deity]");
+                const search = root.querySelector<HTMLInputElement>('[data-search="t20-build-deity"]');
+                const sync = () => {
+                    if (!raceField || !classField || !deities) return;
+                    const raceName = catalog.entries.get(raceField.value)?.name;
+                    const className = catalog.entries.get(classField.value)?.name;
+                    for (const option of deities.options) {
+                        option.disabled = Boolean(raceName && className && !availableDevotion(catalog, option.value, raceName, className));
+                        if (option.disabled && option.selected) deities.value = "";
+                    }
+                    search?.dispatchEvent(new Event("input"));
+                };
+                raceField?.addEventListener("change", sync);
+                classField?.addEventListener("change", sync);
+                sync();
+            },
             save(data) { Object.assign(draft, { race: value(data, "race"), initial: value(data, "class"), origin: value(data, "origin"), deity: value(data, "deity"), base: Number(value(data, "base")) }); },
             validate() {
                 if (!race() || !klass() || !origin()) return "Escolha raça, classe e origem.";
+                if (!availableDevotion(catalog, draft.deity, race().name, klass().name)) return "A devoção não está disponível para este personagem.";
                 if (!Number.isInteger(draft.base) || draft.base < 1 || draft.base > settings.maxBase) return `Escolha um nível-base de 1 a ${settings.maxBase}.`;
             },
         }) },
@@ -178,15 +222,18 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
             const count = dynamic.length ? (normalize(race().name) === "humano" ? 3 : 1) : 0;
             return step({ title: "Criar personagem · Atributos", back,
                 content: `<p>Distribua até 10 pontos. Os ajustes da raça e da idade serão incluídos na ficha.</p><div class="builder-grid">${attributes.map(option => select(option.value, option.label, attributeValues, String(draft.traits[option.value as Attribute]), { required: true })).join("")}</div>
-                    ${checklist(race().system.atributosDinamicos?.description || "Bônus racial de +1", "racial", matching(attributes, dynamic), draft.racial, count)}`,
+                    ${checklist(race().system.atributosDinamicos?.description || "Bônus racial de +1", "racial", matching(attributes, dynamic), draft.racial, count)}
+                    ${aspirante() ? select("aspirante", "Atributo de Aspirante a herói (+1)", attributes, draft.aspiranteAttribute, { required: true }) : ""}`,
                 save(data) {
                     for (const key of ATTRIBUTE_KEYS) draft.traits[key] = value(data, key) ? Number(value(data, key)) : NaN;
                     draft.racial = values(data, "racial");
+                    draft.aspiranteAttribute = value(data, "aspirante");
                 },
                 validate() {
                     const points = Object.values(draft.traits).map(score => ATTRIBUTE_COST.get(score));
                     if (points.some(point => point === undefined) || points.reduce<number>((total, point) => total + (point ?? 0), 0) > 10) return "Escolha os seis atributos usando até 10 pontos.";
                     if (draft.racial.length !== count) return `Escolha ${count} ${count === 1 ? "atributo para o bônus racial" : "atributos para os bônus raciais"}.`;
+                    if (aspirante() && !attributes.some(option => option.value === draft.aspiranteAttribute)) return "Escolha o atributo de Aspirante a herói.";
                 },
             });
         } },
@@ -298,10 +345,14 @@ function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationS
 function deityStep(catalog: CharacterCatalog, draft: Draft, klass: CatalogEntry, back: boolean) {
     const deity = catalog.deities.get(draft.deity);
     if (!deity) { draft.granted = []; return Promise.resolve("skip" as const); }
-    const faithful = ["clerigo", "druida", "paladino", "frade"].includes(normalize(klass.name));
+    const faithful = isDivineClass(klass.name);
     const count = Math.min(deity.powers.length, faithful && !deity.minor ? 2 : 1);
+    const minor = deity.minor;
     return step({ title: `Criar personagem · Devoção a ${deity.name}`, back,
-        content: `${deity.minor ? '<p>Deus menor · um poder concedido.</p>' : ""}${checklist("Poderes concedidos", "granted", entryOptions(deity.powers.map(id => catalog.entries.get(id)!).filter(Boolean)), draft.granted, count)}`,
+        content: `${minor ? `<p>Status divino ${minor.status} · Magias divinas até o ${minor.status}º círculo · Um poder concedido</p>
+            ${faithful ? `<p>Você recebe até ${minor.status + 1} PM adicionais, limitados pelo seu nível.</p>` : ""}
+            ${normalize(minor.name) === "cette" ? `<p>${CETTE_OBLIGATIONS}</p><p>Confirme com o mestre a disponibilidade de Cette na época da campanha.</p>` : ""}` : ""}
+            ${checklist("Poderes concedidos", "granted", entryOptions(deity.powers.map(id => catalog.entries.get(id)!).filter(Boolean)), draft.granted, count)}`,
         save(data) { draft.granted = values(data, "granted"); }, validate() { if (draft.granted.length !== count) return "Complete a escolha dos poderes concedidos."; },
     });
 }
@@ -344,19 +395,28 @@ export async function openCharacterCreator(): Promise<void> {
     const band = settings.variedAges ? ageBand(Number(draft.age), race.name) : undefined;
     const final = draft.base + (band?.levels ?? 0);
     const initial = catalog.entries.get(draft.initial)!;
+    const deity = catalog.deities.get(draft.deity)?.minor;
     const racials = raceGrants(race);
     const plans = new Map<string, number>([[draft.initial, 1]]);
     const ids = new Set([...racials, ...draft.originPowers, draft.versatilePower, ...draft.ageComplications, draft.adultPower, draft.complication, draft.complicationPower, ...draft.granted, ...classAbilities(catalog, initial.name, 1)].filter(Boolean));
-    const attrs = Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, draft.traits[key] + (Number(race.system.atributos?.[key]) || 0) + Number(draft.racial.includes(key)) + (band?.attributes?.[key] ?? 0)]));
+    const attrs = Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, draft.traits[key] + (Number(race.system.atributos?.[key]) || 0)
+        + Number(draft.racial.includes(key)) + (band?.attributes?.[key] ?? 0) + Number(draft.aspiranteAttribute === key)]));
     const increases: Record<string, number> = {};
-    const classPlan = classSkills(initial.system.pericias?.inatas ?? "", Number(initial.system.pericias?.numero ?? 0));
+    const classPlan = initialClassSkills(initial);
     const trained = new Set([...classPlan.fixed, ...draft.classSkills, ...draft.alternatives, ...draft.extraSkills, ...draft.versatile, ...draft.originBenefits.filter(id => id.startsWith("skill:")).map(id => id.slice(6))]);
     if (draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!))) trained.add("guer");
     const spellTraditions = new Map<string, "arc" | "div">();
+    const spellClasses = new Map<string, string>();
+    const spellSchools: Record<string, string[]> = {};
     const learn = (choice: LevelChoice) => {
         for (const id of [choice.power, choice.path, ...choice.spells]) if (id) ids.add(id);
         const className = catalog.entries.get(choice.classId)?.name ?? "";
-        for (const id of choice.spells) spellTraditions.set(id, canCastArcaneClass(className) ? "arc" : "div");
+        const casting = spellAllowance(className, plans.get(choice.classId) ?? 1);
+        if (casting) for (const id of choice.spells) {
+            spellTraditions.set(id, casting.type);
+            spellClasses.set(id, normalize(className));
+        }
+        if (choice.schools?.length === 3) spellSchools[normalize(className)] = choice.schools;
         if (normalize(catalog.entries.get(choice.power)?.name ?? "") === "aumento de atributo" && choice.attribute) {
             attrs[choice.attribute]++;
             increases[choice.attribute] = (increases[choice.attribute] ?? 0) + 1;
@@ -366,6 +426,8 @@ export async function openCharacterCreator(): Promise<void> {
         classes: options, classCounts, level, known: new Set([...ids].map(id => normalize(catalog.entries.get(id)?.name ?? ""))), attrs, trained,
         title: `Criar personagem · Nível ${level} de ${final}`, lockPhysical: band?.lockPhysical,
         canCastArcane: [...spellTraditions.values()].includes("arc"),
+        schools: spellSchools, divineCircle: deity?.status,
+        classAllowed: name => !isDivineClass(name) || availableDevotion(catalog, draft.deity, race.name, name),
     });
     if (spellAllowance(initial.name, 1) || normalize(initial.name) === "arcanista") {
         const first = await choices(new Map(), 1, entryOptions([initial]));
@@ -380,6 +442,39 @@ export async function openCharacterCreator(): Promise<void> {
         plans.set(choice.classId, classLevel);
         for (const ability of classAbilities(catalog, catalog.entries.get(choice.classId)!.name, classLevel)) ids.add(ability);
         learn(choice);
+    }
+    if ([...ids].some(id => isCosmopolitan(catalog.entries.get(id)))) {
+        const known = new Set([...ids].map(id => normalize(catalog.entries.get(id)?.name ?? "")));
+        const allowed = new Map<string, CatalogEntry>();
+        for (const [classId, level] of plans) {
+            const name = catalog.entries.get(classId)!.name;
+            for (const entry of powerChoices(catalog, name, level, final, known, attrs, trained, entry =>
+                (entry.category === "geral" || level >= 2) && normalize(entry.subtype) !== "tormenta"
+                && !known.has(normalize(entry.name)) && (!isWynllaPower(entry) || [...spellTraditions.values()].includes("arc")))) {
+                allowed.set(entry.uuid, entry);
+            }
+        }
+        const raise = [...allowed.values()].find(entry => normalize(entry.name) === "aumento de atributo");
+        const eligibleAttributes = attributes.filter(option => !band?.lockPhysical || !["for", "des", "con"].includes(option.value));
+        let increase = "";
+        const action = await step({ title: "Criar personagem · Cosmopolita",
+            content: `<p>Escolha um poder geral ou de uma classe em que tenha pelo menos dois níveis.</p>
+                ${select("cosmopolitan", "Poder de Cosmopolita", entryOptions([...allowed.values()]), "", { required: true, search: true })}
+                ${raise ? `<div data-raise hidden>${select("attribute", "Atributo a aumentar", eligibleAttributes, "")}</div>` : ""}`,
+            setup(root) {
+                const power = root.querySelector<HTMLSelectElement>("[name=cosmopolitan]");
+                const field = root.querySelector<HTMLElement>("[data-raise]");
+                power?.addEventListener("change", () => { if (field) field.hidden = power.value !== raise?.uuid; });
+            },
+            save(data) { draft.cosmopolitanPower = value(data, "cosmopolitan"); increase = value(data, "attribute"); },
+            validate() {
+                if (!allowed.has(draft.cosmopolitanPower)) return "Escolha um poder elegível.";
+                if (draft.cosmopolitanPower === raise?.uuid && !eligibleAttributes.some(option => option.value === increase)) return "Escolha o atributo do poder.";
+            },
+        });
+        if (action !== "next") return;
+        ids.add(draft.cosmopolitanPower);
+        if (draft.cosmopolitanPower === raise?.uuid) increases[increase] = (increases[increase] ?? 0) + 1;
     }
     let wynllaSpell: string | null = null;
     if ([...ids].some(id => isWynllaPower(catalog.entries.get(id)!))) {
@@ -406,10 +501,14 @@ export async function openCharacterCreator(): Promise<void> {
     ]);
     if (!finished) return;
     if (!canCreateCharacter() || JSON.stringify(creationSettings()) !== JSON.stringify(settings)) throw new Error("As permissões ou regras mudaram durante a criação. Revise suas escolhas com a configuração atual.");
-    await persistCharacter(catalog, draft, plans, [...ids], trained, increases, band, spellTraditions, wynllaSpell);
+    if ([...plans.keys()].some(id => {
+        const name = catalog.entries.get(id)!.name;
+        return (id === draft.initial || isDivineClass(name)) && !availableDevotion(catalog, draft.deity, race.name, name);
+    })) throw new Error("A devoção deixou de estar disponível para uma das classes escolhidas.");
+    await persistCharacter(catalog, draft, plans, [...ids], trained, increases, band, spellTraditions, spellClasses, spellSchools, wynllaSpell);
 }
 
-async function persistCharacter(catalog: CharacterCatalog, draft: Draft, plans: Map<string, number>, ids: string[], trained: Set<string>, increases: Record<string, number>, band: ReturnType<typeof ageBand>, spellTraditions: ReadonlyMap<string, "arc" | "div">, wynllaSpell: string | null): Promise<void> {
+async function persistCharacter(catalog: CharacterCatalog, draft: Draft, plans: Map<string, number>, ids: string[], trained: Set<string>, increases: Record<string, number>, band: ReturnType<typeof ageBand>, spellTraditions: ReadonlyMap<string, "arc" | "div">, spellClasses: ReadonlyMap<string, string>, spellSchools: Record<string, string[]>, wynllaSpell: string | null): Promise<void> {
     const race = catalog.entries.get(draft.race)!;
     const initial = catalog.entries.get(draft.initial)!;
     const origin = catalog.origins.get(draft.origin)!;
@@ -432,6 +531,12 @@ async function persistCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
             if (entry) equipment.add(entry.uuid);
         }
     }
+    const addStartingItem = (name: string) => {
+        const entry = catalog.list(item => item.type !== "poder" && normalize(item.name) === normalize(name))[0];
+        if (entry) equipment.add(entry.uuid);
+    };
+    if (draft.cosmopolitanPower) ["Equipamento de Viagem", "Traje de viajante", "Item artístico de origem cultural indefinida"].forEach(addStartingItem);
+    if (normalize(origin.name) === "aspirante a heroi" && origin.powers.some(id => ids.includes(id))) ["Essência de Mana", "Mochila de Aventureiro"].forEach(addStartingItem);
     const sourceIds = new Map([...new Set([...ids, ...equipment])].map(id => [id, raceIds.get(id) ?? randomID()]));
     const grants = await Promise.all([...sourceIds].map(async ([id, localId]) => {
         const item = await catalog.item(id);
@@ -440,13 +545,27 @@ async function persistCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
         if (deserter && normalize(item.name) === "brunea") item.name = "Brunea (símbolo raspado)";
         const tradition = spellTraditions.get(id);
         const bound = wynllaSpell && isWynllaPower(item) ? sourceIds.get(wynllaSpell) : undefined;
-        if (tradition || bound) item.flags = { ...item.flags, [MODULE_ID]: { ...item.flags?.[MODULE_ID], ...(tradition ? { spellTradition: tradition } : {}), ...(bound ? { [WYNLLA_SPELL_FLAG]: bound } : {}) } };
+        const cosmopolitan = isCosmopolitan(catalog.entries.get(id)) ? sourceIds.get(draft.cosmopolitanPower) : undefined;
+        const aspirante = isAspiranteHeroiPoder(item) ? draft.aspiranteAttribute : "";
+        if (tradition || bound || cosmopolitan || aspirante) item.flags = { ...item.flags, [MODULE_ID]: {
+            ...item.flags?.[MODULE_ID], ...(tradition ? { spellTradition: tradition, builderSpellClass: spellClasses.get(id) } : {}), ...(bound ? { [WYNLLA_SPELL_FLAG]: bound } : {}),
+            ...(cosmopolitan ? { cosmopolitanPowerId: cosmopolitan } : {}),
+            ...(aspirante ? { [ASPIRANTE_ATTRIBUTE_FLAG]: aspirante } : {}),
+        } };
         return item;
     }));
     const deityItem: ItemSource | undefined = deity?.record ? await catalog.item(deity.record) : deity ? {
         name: deity.name, type: "poder", system: { tipo: "geral", subtipo: "Divindade", source: deity.source },
-        flags: { [MODULE_ID]: { divindade: { nome: deity.name, poderes: deity.powers.map(id => catalog.entries.get(id)?.name).filter(Boolean), automacao: null }, minorDeity: true } },
     } : undefined;
+    if (deityItem && deity?.minor) {
+        const minor = deity.minor;
+        deityItem.name = minor.name;
+        deityItem.system.description = { value: `<p>Status divino ${minor.status}. Um poder concedido. Magias divinas até o ${minor.status}º círculo.</p>
+            ${normalize(minor.name) === "cette" ? `<p><strong>Obrigações e Restrições.</strong> ${CETTE_OBLIGATIONS}</p><p>Símbolo sagrado. Flecha com folhas verdes. Arma preferida. Arco longo. Canalização. Qualquer.</p>` : ""}` };
+        deityItem.flags = { ...deityItem.flags, [MODULE_ID]: { ...deityItem.flags?.[MODULE_ID],
+            divindade: { nome: minor.name, poderes: deity.powers.map(id => catalog.entries.get(id)?.name).filter(Boolean), powerUuids: deity.powers, automacao: null }, minorDeity: true,
+        } };
+    }
     const className = normalize(initial.name);
     const baseMoney = draft.base === 1 ? (await new Roll("4d6").evaluate()).total ?? 0 : initialMoney[draft.base];
     const baseSize = Array.from(raceItem.system.tamanho ?? [])[0] as string | undefined;
@@ -454,7 +573,11 @@ async function persistCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
     const size = sizes[Math.max(0, sizes.indexOf(baseSize ?? "med") - Number(!!band?.smaller))] ?? "med";
     const actorSource: Record<string, unknown> = { name: draft.name, type: "character", ...(draft.image ? { img: draft.image } : {}),
         ...(draft.token ? { prototypeToken: { texture: { src: draft.token }, actorLink: true } } : { prototypeToken: { actorLink: true } }),
-        flags: { [MODULE_ID]: { characterCreation: { age: draft.age === "" ? null : Number(draft.age), ageBand: band?.name ?? null, baseLevel: draft.base, origin: draft.origin, ageChoices: draft.ageComplications, nativeWynlla: draft.nativeWynlla } } },
+        flags: { [MODULE_ID]: {
+            characterCreation: { age: draft.age === "" ? null : Number(draft.age), ageBand: band?.name ?? null, baseLevel: draft.base, origin: draft.origin, ageChoices: draft.ageComplications, nativeWynlla: draft.nativeWynlla },
+            [CHARACTER_SCHOOLS_FLAG]: spellSchools,
+            ...(spellSchools.magimarcialista ? { [MAGIMARCIAL_SCHOOLS_FLAG]: spellSchools.magimarcialista } : {}),
+        } },
         system: { detalhes: { raca: race.name, origem: origin.name, divindade: deity?.name ?? "" }, dinheiro: { to: baseMoney },
             atributos: Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, { base: draft.traits[key] + (band?.attributes?.[key] ?? 0) + (increases[key] ?? 0), racial: Number(race.system.atributos?.[key] ?? 0) + Number(draft.racial.includes(key)) }])),
             tracos: { tamanho: size, profArmas: { value: MARTIAL_CLASSES.has(className) ? ["simples", "marcial"] : ["simples"], ...(deserter ? { custom: "Espada bastarda" } : {}) },
@@ -468,6 +591,10 @@ async function persistCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
         // when creating the Actor would replace the default untrained skills.
         if (trained.size) await actor.update(Object.fromEntries([...trained].map(key => [`system.pericias.${key}.treinado`, true])));
         await embedCharacterItems(actor, grants);
+        if (draft.aspiranteAttribute) {
+            const aspirante = actor.items?.contents.find(isAspiranteHeroiPoder);
+            if (aspirante) await applyAspirante(aspirante as Parameters<typeof applyAspirante>[0], draft.aspiranteAttribute);
+        }
         if (deityItem) await actor.createEmbeddedDocuments("Item", [{ ...deityItem }], { t20BuilderDeity: true });
         actor.reset();
         const current = actor.system?.attributes;

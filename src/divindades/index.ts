@@ -26,6 +26,7 @@ import { MODULE_ID } from "@/constants";
 import { log, warn } from "@/utils/logging";
 import { norm } from "@/inspiracao/format";
 import { registerExpectedCondition } from "@/duration-manager/index";
+import { minorDeity } from "./minor-catalog";
 
 const FLAG_DIV = "divindade";
 const FLAG_COMP = "divindadeComplicacao";
@@ -40,7 +41,7 @@ export function maxPoderesConcedidos(hasDevotoFiel: boolean): number {
     return hasDevotoFiel ? 2 : 1;
 }
 
-export interface DivindadeFlag { nome: string; poderes: string[]; automacao?: string | null }
+export interface DivindadeFlag { nome: string; poderes: string[]; powerUuids?: string[]; automacao?: string | null }
 
 export function getDivindadeFlag(item: { getFlag?: (s: string, k: string) => unknown; flags?: Record<string, Record<string, unknown> | undefined> } | null | undefined): DivindadeFlag | null {
     if (!item) return null;
@@ -131,10 +132,19 @@ function ensureStyles(): void {
 
 interface PowerDoc { name: string; img?: string; desc: string; doc: { toObject: () => Record<string, unknown> } }
 
-async function loadPowerDocs(names: string[]): Promise<Map<string, PowerDoc | null>> {
+async function loadPowerDocs(names: string[], canonicalUuids: string[] = []): Promise<Map<string, PowerDoc | null>> {
     const wanted = new Map(names.map((n) => [norm(n), n]));
     const out = new Map<string, PowerDoc | null>();
     for (const n of names) out.set(n, null);
+    for (const [index, name] of names.entries()) {
+        const uuid = canonicalUuids[index];
+        if (!uuid) continue;
+        const resolve = (globalThis as unknown as { fromUuid(uuid: string): Promise<ItemLike | null> }).fromUuid;
+        const doc = await resolve(uuid).catch(() => null);
+        if (doc?.toObject) out.set(name, { name: doc.name ?? name, img: doc.img, desc: doc.system?.description?.value ?? "", doc: { toObject: doc.toObject.bind(doc) } });
+        else wanted.delete(norm(name));
+    }
+    if (names.every(name => out.get(name) || !wanted.has(norm(name)))) return out;
     const packs = (game as unknown as { packs?: { contents: Array<{
         collection: string;
         metadata?: { type?: string };
@@ -183,8 +193,9 @@ function extractOerHtml(item: ItemLike): string {
 async function openDivindadeModal(actor: ActorLike, item: ItemLike): Promise<void> {
     ensureStyles();
     const flag = getDivindadeFlag(item)!;
-    const limit = maxPoderesConcedidos(actorHasDevotoFiel(actor));
-    const powers = await loadPowerDocs(flag.poderes);
+    const minor = minorDeity(flag.nome);
+    const limit = minor ? 1 : maxPoderesConcedidos(actorHasDevotoFiel(actor));
+    const powers = await loadPowerDocs(flag.poderes, flag.powerUuids ?? (minor ? [minor.powerUuid] : []));
 
     const rows = flag.poderes.map((n, i) => {
         const p = powers.get(n);

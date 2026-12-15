@@ -1,7 +1,8 @@
 import { CharacterCatalog, type CatalogEntry } from "./catalog";
 import { checkboxes, escapeHtml, select, step, type Option } from "./dialog";
-import { ATTRIBUTE_KEYS, ATTRIBUTES, CLASS_ABILITIES, normalize, spellAllowance } from "./rules";
+import { ATTRIBUTE_KEYS, ATTRIBUTES, CLASS_ABILITIES, classPowerGroup, normalize, spellAllowance } from "./rules";
 import { canCastArcaneClass, isWynllaPower } from "@/atlas/wynlla-rules";
+import { SCHOOLS, validSchools } from "./spell-schools";
 
 export const entryOptions = (entries: CatalogEntry[]): Option[] => entries.map(entry => ({ value: entry.uuid, label: entry.name, source: entry.source }));
 export const value = (data: FormData, key: string): string => String(data.get(key) ?? "");
@@ -13,6 +14,7 @@ export interface LevelChoice {
     spells: string[];
     path: string;
     attribute: string;
+    schools?: string[];
 }
 
 export const classAbilities = (catalog: CharacterCatalog, className: string, level: number): string[] => {
@@ -36,7 +38,7 @@ export function powerChoices(catalog: CharacterCatalog, className: string, class
         if (entry.type !== "poder" || entry.flags?.["t20-theme-overhaul"]?.divindade || /\.(?:habilidades-ameacas|habilidades-de-criaturas|parceiros(?:-bestiario)?|distincoes|poderes-distincao)\.Item\./i.test(entry.uuid) || !available(entry)) return false;
         const group = normalize(entry.subtype);
         const isGeneral = entry.category === "geral" && (generalGroups.has(group) || entry.uuid.startsWith("Item.") && !["parceiros", "divindade", "complicacao"].includes(group));
-        if (!isGeneral && !(entry.category === "classe" && normalize(entry.subtype) === normalize(className))) return false;
+        if (!isGeneral && !(entry.category === "classe" && [normalize(className), classPowerGroup(className)].includes(group))) return false;
         const key = normalize(entry.name);
         const description = entry.system.description?.value ?? "";
         if (known.has(key) && !/pode escolher este poder (outras|mais) vezes|uma vez por patamar/i.test(description)) return false;
@@ -61,15 +63,20 @@ export async function chooseLevel(args: {
     trained: Set<string>;
     title: string;
     canCastArcane?: boolean;
+    divineCircle?: number;
+    schools?: Readonly<Record<string, string[]>>;
+    classAllowed?(name: string): boolean;
     lockPhysical?: boolean;
     draft?: LevelChoice;
+    onSave?(choice: LevelChoice): void;
     close?: string;
 }): Promise<LevelChoice | null> {
-    const { catalog, title, level, classes, classCounts, known, attrs } = args;
+    const { catalog, title, level, classCounts, known, attrs } = args;
+    const classes = args.classes.filter(option => !args.classAllowed || args.classAllowed(catalog.entries.get(option.value)?.name ?? ""));
     const choice = args.draft ?? { classId: "", power: "", spells: [], path: "", attribute: "" };
     const close = args.close ?? "Cancelar";
     let pane = 0;
-    while (pane < 3) {
+    while (pane < 4) {
         const classDoc = catalog.entries.get(choice.classId);
         const className = classDoc?.name ?? "";
         const classLevel = (classCounts.get(choice.classId) ?? 0) + 1;
@@ -78,24 +85,31 @@ export async function chooseLevel(args: {
         const mana = Number(classDoc?.system.pmPorNivel ?? 0);
         const abilities = classAbilities(catalog, className, classLevel).map(id => catalog.entries.get(id)?.name).filter(Boolean);
         const allowance = spellAllowance(className, classLevel);
-        const spells = allowance?.count ? catalog.list(entry => (entry.type === "magia") && Number(entry.system.circulo) <= allowance.circle && (allowance.type === "uni" || [allowance.type, "uni"].includes(entry.category)) && !known.has(normalize(entry.name))) : [];
+        const circle = allowance?.type === "div" ? Math.min(allowance.circle, args.divineCircle ?? 5) : allowance?.circle ?? 0;
+        const priorSchools = validSchools(args.schools?.[normalize(className)]);
+        const pickedSchools = priorSchools.length === 3 ? priorSchools : validSchools(choice.schools);
+        const chooseSchools = allowance?.schools && priorSchools.length !== 3;
+        const spells = allowance?.count ? catalog.list(entry => entry.type === "magia" && Number(entry.system.circulo) <= circle
+            && [allowance.type, "uni"].includes(entry.category) && !known.has(normalize(entry.name))
+            && (!allowance.schools || pickedSchools.includes(entry.system.escola))) : [];
         const eligibleForWynlla = args.canCastArcane || canCastArcaneClass(className) && spells.some(spell => Number(spell.system.circulo) === 1);
-        const powers = pane === 2 && classLevel > 1 ? powerChoices(catalog, className, classLevel, level, known, attrs, args.trained,
+        const powers = pane === 3 && classLevel > 1 ? powerChoices(catalog, className, classLevel, level, known, attrs, args.trained,
             entry => !isWynllaPower(entry) || Boolean(eligibleForWynlla)) : [];
         const pathOptions = classLevel === 1 && normalize(className) === "arcanista" ? catalog.list(entry => entry.category === "ability" && /^caminho do arcanista:/.test(normalize(entry.name)))
             : classLevel === 5 && normalize(className) === "cavaleiro" ? catalog.list(entry => entry.category === "ability" && /^caminho do cavaleiro:/.test(normalize(entry.name)))
             : classLevel === 5 && normalize(className) === "paladino" ? catalog.list(entry => entry.category === "ability" && /^bencao da justica:/.test(normalize(entry.name))) : [];
         const attributeOptions = ATTRIBUTE_KEYS.filter(key => !args.lockPhysical || !["for", "des", "con"].includes(key)).map(key => ({ value: key, label: ATTRIBUTES[key] }));
         const raise = powers.find(power => normalize(power.name) === "aumento de atributo");
-        const subtitle = ["Escolha de classe", "Ganhos do nível", "Escolhas do nível"][pane];
+        const subtitle = ["Escolha de classe", "Ganhos do nível", "Escolas de magia", "Escolhas do nível"][pane];
         const content = pane === 0 ? select("class", "Classe", classes, choice.classId, { required: true, search: true })
             : pane === 1 ? `<p><strong>${escapeHtml(className)} ${classLevel}</strong></p><p>+${hp} PV · +${mana} PM</p>${abilities.length ? `<p>${escapeHtml(abilities.join(" · "))}</p>` : ""}`
+            : pane === 2 ? checklist("Escolas de magia permanentes", "school", Object.entries(SCHOOLS).map(([value, label]) => ({ value, label })), pickedSchools, 3)
             : `${classLevel > 1 ? select("power", "Poder do nível", entryOptions(powers), choice.power, { required: true, search: true }) : ""}
                 ${raise ? `<div data-raise>${select("attribute", "Atributo a aumentar", attributeOptions, choice.attribute)}</div>` : ""}
                 ${pathOptions.length ? select("path", "Escolha da habilidade de classe", entryOptions(pathOptions), choice.path, { required: true }) : ""}
                 ${allowance?.count ? `<fieldset><legend>Magias (${allowance.count})</legend>${Array.from({ length: allowance.count }, (_, i) => select(`spell${i}`, `Magia ${i + 1}`, entryOptions(spells), choice.spells[i] ?? "", { search: true, required: true })).join("")}</fieldset>` : ""}
                 ${classLevel === 1 && !allowance?.count && !pathOptions.length ? "<p>As habilidades automáticas serão incluídas na ficha.</p>" : ""}`;
-        const action = await step({ title: `${title} · ${subtitle}`, close, back: pane > 0, confirm: pane === 2 ? "Concluir escolhas" : "Próximo", content,
+        const action = await step({ title: `${title} · ${subtitle}`, close, back: pane > 0, confirm: pane === 3 ? "Concluir escolhas" : "Próximo", content,
             setup(root) {
                 const field = root.querySelector<HTMLSelectElement>("[name=power]");
                 const reveal = root.querySelector<HTMLElement>("[data-raise]");
@@ -107,26 +121,30 @@ export async function chooseLevel(args: {
             save(data) {
                 if (pane === 0) {
                     const next = value(data, "class");
-                    if (next !== choice.classId) Object.assign(choice, { classId: next, power: "", path: "", spells: [], attribute: "" });
+                    if (next !== choice.classId) Object.assign(choice, { classId: next, power: "", path: "", spells: [], attribute: "", schools: [] });
                 }
-                if (pane === 2) {
+                if (pane === 2) choice.schools = validSchools(values(data, "school"));
+                if (pane === 3) {
                     choice.power = value(data, "power");
                     choice.path = value(data, "path");
                     choice.attribute = value(data, "attribute");
                     choice.spells = Array.from({ length: allowance?.count ?? 0 }, (_, i) => value(data, `spell${i}`)).filter(Boolean);
                 }
+                args.onSave?.(choice);
             },
             validate() {
                 if (pane === 0 && !classes.some(option => option.value === choice.classId)) return "Escolha a classe.";
-                if (pane !== 2) return;
+                if (pane === 2 && choice.schools?.length !== 3) return "Escolha três escolas diferentes.";
+                if (pane !== 3) return;
                 if (classLevel > 1 && !powers.some(power => power.uuid === choice.power)) return "Escolha um poder elegível para este nível.";
                 if (raise && choice.power === raise.uuid && !attributeOptions.some(option => option.value === choice.attribute)) return "Escolha o atributo para Aumento de Atributo.";
                 if (pathOptions.length && !pathOptions.some(path => path.uuid === choice.path)) return "Escolha a opção de classe.";
-                if (allowance?.count && (choice.spells.length !== allowance.count || new Set(choice.spells).size !== allowance.count)) return `Escolha ${allowance.count} ${allowance.count === 1 ? "magia" : "magias diferentes"}.`;
+                if (allowance?.count && (choice.spells.length !== allowance.count || new Set(choice.spells).size !== allowance.count
+                    || choice.spells.some(id => !spells.some(spell => spell.uuid === id)))) return `Escolha ${allowance.count} ${allowance.count === 1 ? "magia elegível" : "magias elegíveis diferentes"}.`;
             },
         });
         if (action === "closed") return null;
-        pane += action === "back" ? -1 : 1;
+        pane += action === "back" ? (pane === 3 && !chooseSchools ? -2 : -1) : (pane === 1 && !chooseSchools ? 2 : 1);
     }
     return choice;
 }

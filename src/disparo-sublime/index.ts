@@ -1,51 +1,11 @@
-/**
- * Disparo Sublime — poder do Caçador (Arqueiro).
- *
- * Texto: "Você pode gastar uma ação de movimento e 2 PM para fazer um teste de
- * Percepção (CD 15 + ND da criatura) contra uma criatura em alcance médio. Se
- * passar no teste e acertar um ataque com arco contra o alvo na mesma rodada,
- * esse ataque é um acerto crítico automático."
- *
- * ── Arquitetura ───────────────────────────────────────────────────────────────
- *
- * Duas fases:
- *
- * 1. ATIVAÇÃO (uso do poder):
- *    - O T20 posta o card do poder mas NÃO debita os 2 PM (poder sem rolls /
- *      sem on-use selecionável → não passa pelo AbilityUseDialog).
- *    - Detectamos o card via `extractSpellName` ~ "disparo sublime" (autor = o
- *      próprio usuário). Pegamos o alvo de `game.user.targets` (1 criatura),
- *      debitamos 2 PM, rolamos Percepção (1d20 + perc) vs CD = 15 + ND do alvo,
- *      e postamos um card T20 com o resultado.
- *    - Se PASSAR: criamos uma AE on-use TRANSIENTE no caster com
- *      `{key:"criticoM", value:"1", mode:OVERRIDE}` + flags
- *      `{onuse:true, attack:true}`. Com a margem de ameaça em 1, QUALQUER
- *      acerto vira ameaça → crítico (T20 trata nativamente: ameaça que acerta =
- *      crítico, sem confirmação). A AE aparece como checkbox "Disparo Sublime
- *      (Crítico)" no AbilityUseDialog do próximo ataque com arma.
- *
- * 2. ATAQUE (consumo):
- *    - O jogador marca o checkbox no ataque com arco → o T20 aplica criticoM=1
- *      → o ataque é crítico automático se acertar.
- *    - Detectamos o consumo via `onUseEffects` incluindo a AE → removemos a AE
- *      (one-shot) e postamos uma nota de confirmação.
- *
- * ── Expiração ("mesma rodada") ────────────────────────────────────────────────
- * Em combate, o GM ativo remove a AE no fim do turno do caster (combatTurnChange
- * com `prior` = caster). Fora de combate, a AE persiste até ser consumida ou
- * re-armada (novo uso do poder substitui a anterior).
- *
- * ── Restrição "com arco" ──────────────────────────────────────────────────────
- * A AE on-use aparece em qualquer ataque com arma; cabe ao jogador marcá-la no
- * ataque com arco (mesmo padrão do Mira Apurada). Isso também resolve "contra o
- * alvo" — o jogador aplica no ataque correto.
- */
+/** Disparo Sublime vincula o próximo acerto de arco ao alvo e à rodada do teste de Percepção. */
 
 import { MODULE_ID } from "@/constants";
 import { resolvePowerEffects } from "@/power-combos/format";
 import { isActiveGM } from "@/_shared";
 import { extractSpellName, extractItemId, normalizeCondName, getMsgAuthorId } from "@/spell-resistance/index";
 import { log, warn } from "@/utils/logging";
+import { hasClass, worshipedMinorDeity } from "@/divindades/minor-runtime";
 import DS_STYLES from "./disparo-sublime.css?inline";
 
 // ── Constantes ────────────────────────────────────────────────────────────────
@@ -56,6 +16,7 @@ const SUBLIME_AE_NAME    = "Disparo Sublime (Crítico)";
 const SUBLIME_FLAG       = "disparoSublime";
 const PM_COST            = 2;
 const BASE_CD            = 15;
+const MEDIUM_RANGE       = 30;
 /** Margem de ameaça forçada quando armado — 1 = qualquer acerto vira crítico. */
 const FORCED_CRITICO_M   = "1";
 const STYLES_ID          = "t20-disparo-sublime-styles";
@@ -133,7 +94,8 @@ function resolveActorFromMessage(message: ChatMessage): FoundryActor | null {
     return tokActor ?? (speaker?.actor ? game.actors?.get(speaker.actor) ?? null : null);
 }
 
-interface TargetInfo { actor: FoundryActor | null; name: string; tokenId: string }
+interface Point { x: number; y: number }
+interface TargetInfo { actor: FoundryActor | null; name: string; tokenId: string; center?: Point }
 
 function getSingleTarget(): TargetInfo | null {
     const targets = [...((game.user?.targets as Set<unknown> | undefined) ?? [])] as Array<{
@@ -141,6 +103,7 @@ function getSingleTarget(): TargetInfo | null {
         id?: string;
         document?: { name?: string };
         name?: string;
+        center?: Point;
     }>;
     if (targets.length !== 1) return null;
     const t = targets[0];
@@ -148,7 +111,48 @@ function getSingleTarget(): TargetInfo | null {
         actor: t.actor ?? null,
         name: t.document?.name ?? t.name ?? "alvo",
         tokenId: t.id ?? "",
+        center: t.center,
     };
+}
+
+function validDistance(actor: FoundryActor, target: TargetInfo, tokenId?: string): boolean {
+    const cv = canvas as unknown as { tokens?: { get(id: string): { center?: Point } | undefined }; grid?: { measurePath(points: Point[]): { distance: number } } };
+    const speaker = tokenId ?? ChatMessage.getSpeaker({ actor }).token;
+    const origin = typeof speaker === "string" ? cv.tokens?.get(speaker)?.center : undefined;
+    return Boolean(origin && target.center && (cv.grid?.measurePath([origin, target.center]).distance ?? Infinity) <= MEDIUM_RANGE);
+}
+
+interface Weapon {
+    type?: string;
+    name?: string;
+    actor?: FoundryActor;
+    system?: { proposito?: string; alcance?: string; propriedades?: Record<string, boolean> };
+}
+
+export function isBow(weapon: Pick<Weapon, "name" | "type" | "system"> | null | undefined): boolean {
+    return weapon?.type === "arma" && /\barco\b/.test(normalizeCondName(weapon.name ?? ""))
+        && (weapon.system?.proposito === "disparo" || Boolean(weapon.system?.alcance));
+}
+
+function isNatural(weapon: Weapon): boolean {
+    return weapon.system?.proposito === "natural" || Boolean(weapon.system?.propriedades?.nat || weapon.system?.propriedades?.des)
+        || /\b(desarmado|mordida|garras?)\b/.test(normalizeCondName(weapon.name ?? ""));
+}
+
+const lastBowRound = new WeakMap<FoundryActor, string>();
+function combatRound(): string | undefined {
+    const combat = game.combat as { id?: string; round?: number; started?: boolean } | undefined;
+    return combat?.started ? `${combat.id}:${combat.round}` : undefined;
+}
+
+function effectApplies(weapon: Weapon, effect: FoundryItemEffect): boolean {
+    const mark = effect.flags?.[MODULE_ID];
+    if (mark?.[SUBLIME_FLAG]) {
+        return isBow(weapon) && getSingleTarget()?.tokenId === mark.targetTokenId
+            && (mark.combatRound ? mark.combatRound === combatRound() : Number(mark.round ?? 0) === Number(game.combat?.round ?? 0));
+    }
+    if (!normalizeCondName(effect.name ?? "").startsWith("golpe divino") || worshipedMinorDeity(weapon.actor)?.name !== "Cette") return true;
+    return !weapon.system?.alcance || isBow(weapon) && hasClass(weapon.actor, "paladino");
 }
 
 // ── AE management ─────────────────────────────────────────────────────────────
@@ -158,7 +162,7 @@ function buildSublimeAEData(poderUuid: string, round: number, target: TargetInfo
         name: SUBLIME_AE_NAME,
         icon: "systems/tormenta20/icons/svg/eye.svg",
         origin: poderUuid,
-        disabled: true,
+        disabled: false,
         transfer: false,
         changes: [{ key: "criticoM", value: FORCED_CRITICO_M, mode: 5 }], // OVERRIDE → ameaça em qualquer acerto
         flags: {
@@ -166,6 +170,7 @@ function buildSublimeAEData(poderUuid: string, round: number, target: TargetInfo
             [MODULE_ID]: {
                 [SUBLIME_FLAG]: true,
                 round,
+                combatRound: combatRound() ?? null,
                 targetTokenId: target.tokenId,
                 targetName: target.name,
             },
@@ -193,13 +198,14 @@ async function deleteSublimeAEs(actor: FoundryActor): Promise<number> {
 // ── PM ──────────────────────────────────────────────────────────────────────────
 
 function getPM(actor: FoundryActor): number {
-    const pm = (actor.system as { attributes?: { pm?: { value?: number } } })?.attributes?.pm;
-    return Number(pm?.value ?? 0);
+    const pm = (actor.system as { attributes?: { pm?: { value?: number; temp?: number } } })?.attributes?.pm;
+    return Number(pm?.value ?? 0) + Number(pm?.temp ?? 0);
 }
 
 async function debitPM(actor: FoundryActor, cost: number): Promise<void> {
-    const cur = getPM(actor);
-    await actor.update({ "system.attributes.pm.value": Math.max(0, cur - cost) });
+    const temp = Number((actor.system as { attributes?: { pm?: { temp?: number } } })?.attributes?.pm?.temp ?? 0);
+    await actor.update({ "system.attributes.pm.temp": Math.max(0, temp - cost),
+        "system.attributes.pm.value": Math.max(0, getPM(actor) - Math.max(temp, cost)) });
 }
 
 // ── Perícia ───────────────────────────────────────────────────────────────────
@@ -328,7 +334,7 @@ function buildCard(opts: {
         ? `<div class="ds-outcome ds-pass">✓ PASSOU — próximo acerto com arco é CRÍTICO</div>`
         : `<div class="ds-outcome ds-fail">✗ Falhou — sem crítico automático</div>`;
     const hint = opts.passed
-        ? `<div class="ds-hint">Marque "${esc(SUBLIME_AE_NAME)}" no seu ataque com arco contra o alvo nesta rodada.</div>`
+        ? `<div class="ds-hint">O próximo acerto com arco contra este alvo na rodada será crítico.</div>`
         : "";
     const boostsLine = opts.appliedBoosts.length
         ? `<div class="ds-boost-applied">Bônus aplicados: ${esc(opts.appliedBoosts.join(", "))}</div>`
@@ -373,7 +379,16 @@ async function processActivation(message: ChatMessage): Promise<void> {
         return;
     }
 
-    if (getPM(actor) < PM_COST) {
+    if (!validDistance(actor, target, (message.speaker as { token?: string })?.token)) {
+        ui.notifications?.warn("Disparo Sublime: posicione os dois tokens em alcance médio (30 m).");
+        return;
+    }
+    const sourceId = extractItemId(message);
+    const powerItem = sourceId ? actor.items?.get(sourceId) : actor.items?.contents.find(i => i.type === "poder" && SUBLIME_NAME_REGEX.test(i.name));
+    const autoSpend = game.settings.get("tormenta20", "automaticManaSpend") === true;
+    const nativeDebit = autoSpend ? Number((powerItem?.system as { ativacao?: { custo?: number } } | undefined)?.ativacao?.custo ?? 0) : 0;
+    const baseCost = Math.max(0, PM_COST - nativeDebit);
+    if (getPM(actor) < baseCost) {
         ui.notifications?.warn(`Disparo Sublime: PM insuficiente (custa ${PM_COST}).`);
         return;
     }
@@ -388,26 +403,16 @@ async function processActivation(message: ChatMessage): Promise<void> {
     const boosts = collectSkillBoostAEs(actor);
     let applied: SkillBoost[] = [];
     if (boosts.length) {
-        const selectedIds = await promptSkillBoosts(boosts, getPM(actor));
+        const selectedIds = await promptSkillBoosts(boosts, getPM(actor) + PM_COST - baseCost);
         applied = boosts.filter(b => selectedIds.includes(b.id));
-        const want = PM_COST + applied.reduce((s, b) => s + b.cost, 0);
+        const want = baseCost + applied.reduce((s, b) => s + b.cost, 0);
         if (want > getPM(actor)) {
             ui.notifications?.warn("Disparo Sublime: PM insuficiente para os bônus selecionados — rolando sem eles.");
             applied = [];
         }
     }
 
-    // Debita PM (base + bônus) e rola Percepção.
-    // Com a setting `automaticManaSpend` LIGADA, o T20 nativo já debita o
-    // ativacao.custo do poder no item.roll() — desconta do nosso débito base
-    // pra não cobrar em dobro. (Os custos dos bônus de perícia são só nossos.)
-    const autoSpend = game.settings.get("tormenta20", "automaticManaSpend") === true;
-    const powerItem = (actor as FoundryActor & { items?: { contents: FoundryItem[] } })
-        .items?.contents.find(i => i.type === "poder" && /disparo\s+sublime/i.test(i.name));
-    const nativeDebit = autoSpend
-        ? Number((powerItem?.system as { ativacao?: { custo?: number } } | undefined)?.ativacao?.custo ?? 0)
-        : 0;
-    const baseCost = Math.max(0, PM_COST - nativeDebit);
+    // O débito do uso nativo pode já ter sido aplicado antes da mensagem.
     const totalCost = baseCost + applied.reduce((s, b) => s + b.cost, 0);
     if (totalCost > 0) await debitPM(actor, totalCost);
 
@@ -457,6 +462,11 @@ async function processActivation(message: ChatMessage): Promise<void> {
 async function processConsumption(message: ChatMessage): Promise<void> {
     const actor = resolveActorFromMessage(message);
     if (!actor) return;
+    const target = getSingleTarget();
+    const hit = message.rolls?.find(roll => (roll.options as Record<string, unknown>)?.type === "attack");
+    const defense = target?.actor?.system?.attributes?.defesa?.value;
+    if (!hit || typeof defense !== "number" || Number(hit.total) < defense || !collectSublimeAEs(actor).some(
+        effect => effect.flags?.[MODULE_ID]?.targetTokenId === target?.tokenId)) return;
     const removed = await deleteSublimeAEs(actor);
     if (removed > 0) {
         log(`Disparo Sublime: crítico automático consumido por "${actor.name}" — AE removida.`);
@@ -465,9 +475,52 @@ async function processConsumption(message: ChatMessage): Promise<void> {
 
 // ── Entrada pública ───────────────────────────────────────────────────────────
 
+function patchSublimeRolls(): void {
+    const proto = (CONFIG as unknown as { Item?: { documentClass?: { prototype: Weapon & { roll(...args: unknown[]): unknown } } } }).Item?.documentClass?.prototype;
+    if (!proto) return;
+    const descriptor = Object.getOwnPropertyDescriptor(proto, "validOnUseEffects");
+    const list = descriptor?.get;
+    if (list && descriptor?.configurable) Object.defineProperty(proto, "validOnUseEffects", {
+        ...descriptor, get(this: Weapon) {
+            const effects = list.call(this) as FoundryItemEffect[];
+            return this.type === "arma" ? effects.filter(effect => effectApplies(this, effect)) : effects;
+        },
+    });
+    const roll = proto.roll;
+    if (roll) proto.roll = function (...args) {
+        const actor = this.actor;
+        if (!actor) return roll.apply(this, args);
+        if (this.type === "poder" && normalizeCondName(this.name ?? "") === SUBLIME_PODER_NAME) {
+            const target = getSingleTarget();
+            if (!target?.actor || !validDistance(actor, target)) {
+                ui.notifications?.warn("Disparo Sublime: escolha uma criatura a até 30 m antes de usar o poder.");
+                return Promise.resolve(undefined);
+            }
+        }
+        const round = combatRound();
+        if (this.type === "arma" && worshipedMinorDeity(actor)?.name === "Cette" && !isBow(this)) {
+            if (!isNatural(this) || round && lastBowRound.get(actor) !== round) {
+                ui.notifications?.warn("Cette permite empunhar arcos. Um ataque natural ou desarmado exige um ataque de arco na mesma rodada.");
+                return Promise.resolve(undefined);
+            }
+        }
+        return roll.apply(this, args);
+    };
+}
+
 export function setupDisparoSublime(): void {
     Hooks.once("ready", () => {
         ensureStyles();
+        patchSublimeRolls();
+    });
+    Hooks.on("renderAbilityUseDialog", (app, html) => {
+        const item = (app as { item?: Weapon }).item;
+        if (item?.type !== "arma" || !item.actor) return;
+        const root = html instanceof HTMLElement ? html : (html as JQuery | undefined)?.[0];
+        for (const effect of item.actor.effects?.contents ?? []) {
+            if (effectApplies(item, effect)) continue;
+            root?.querySelector(`input[name="aprs.${effect.id}.aplica"]`)?.closest("li")?.remove();
+        }
     });
 
     Hooks.on("createChatMessage", (...args: unknown[]): void => {
@@ -477,23 +530,33 @@ export function setupDisparoSublime(): void {
             void processActivation(message);
             return;
         }
+        const actor = resolveActorFromMessage(message);
+        const weaponId = extractItemId(message);
+        const round = combatRound();
+        if (actor && weaponId && round && isBow(actor.items?.get(weaponId)) &&
+            message.rolls?.some(r => (r.options as Record<string, unknown>)?.type === "attack")) lastBowRound.set(actor, round);
         if (isSublimeConsumption(message)) {
             void processConsumption(message);
         }
     });
 
-    // Expiração "mesma rodada": o GM ativo remove a AE no fim do turno do caster.
-    Hooks.on("combatTurnChange", (...args: unknown[]): void => {
-        if (!isActiveGM()) return;
-        const prior = args[1] as { tokenId?: string; actorId?: string } | undefined;
-        if (!prior) return;
-        type CanvasTokenLyr = { get(id: string): { actor: FoundryActor | null } | undefined };
-        const tokenLyr = (canvas as unknown as { tokens?: CanvasTokenLyr }).tokens;
-        const actor = (prior.tokenId ? tokenLyr?.get(prior.tokenId)?.actor : null)
-            ?? (prior.actorId ? game.actors?.get(prior.actorId) ?? null : null);
-        if (!actor) return;
-        if (collectSublimeAEs(actor).length) void deleteSublimeAEs(actor);
+    type Encounter = { id?: string; combatants?: Iterable<{ actor?: FoundryActor | null }> };
+    const expire = (combat: Encounter, currentRound?: number) => {
+        if (!isActiveGM() || !combat.id) return;
+        const active = [...(combat.combatants ?? [])].flatMap(entry => entry.actor ? [entry.actor] : []);
+        for (const actor of new Set([...(game.actors?.contents ?? []), ...active])) {
+            const obsolete = collectSublimeAEs(actor).filter(effect => {
+                const mark = effect.flags?.[MODULE_ID]?.combatRound;
+                return typeof mark === "string" && mark.startsWith(`${combat.id}:`) && mark !== `${combat.id}:${currentRound}`;
+            }).map(effect => effect.id).filter((id): id is string => Boolean(id));
+            if (obsolete.length) void actor.deleteEmbeddedDocuments("ActiveEffect", obsolete).catch(error => warn("Disparo Sublime: expiração", error));
+        }
+    };
+    Hooks.on("updateCombat", (combat, changes) => {
+        const { round } = changes as { round?: number };
+        if (round !== undefined) expire(combat as Encounter, round);
     });
+    Hooks.on("deleteCombat", combat => expire(combat as Encounter));
 
     // Limpeza se o poder for removido do ator.
     Hooks.on("deleteItem", (...args: unknown[]): void => {

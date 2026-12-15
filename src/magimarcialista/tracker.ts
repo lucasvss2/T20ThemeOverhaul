@@ -1,12 +1,12 @@
 import { MODULE_ID } from "@/constants";
 import { normalizeCondName as norm } from "@/spell-resistance/index";
 import { warn } from "@/utils/logging";
+import { MAGIMARCIAL_SCHOOLS_FLAG, SCHOOLS, validSchools } from "@/character-builder/spell-schools";
 import { changeCharge, classLevel, classSpell, currentCharges, hasPower, isAttack, maxCharges, runForActor, type Actor, type Item } from "./index";
 import { esgrimaAvailable, legacyEffect } from "./powers";
 import TRACKER_STYLES from "./tracker.css?inline";
 
-export const SCHOOLS_FLAG = "magimarcialistaEscolas";
-const SCHOOLS = { abj: "Abjuração", adv: "Adivinhação", con: "Convocação", enc: "Encantamento", evo: "Evocação", ilu: "Ilusão", nec: "Necromancia", tra: "Transmutação" };
+export const SCHOOLS_FLAG = MAGIMARCIAL_SCHOOLS_FLAG;
 const boundRows = new WeakSet<HTMLElement>();
 const sheetRows = new WeakMap<object, HTMLElement[]>();
 const panelActors = new WeakMap<HTMLElement, Actor>();
@@ -21,8 +21,7 @@ export function injectTrackerStyles(): void {
 }
 
 export function selectedSchools(actor: Actor): string[] {
-    const value = actor.getFlag(MODULE_ID, SCHOOLS_FLAG);
-    return Array.isArray(value) ? [...new Set(value.filter(school => Object.hasOwn(SCHOOLS, school)))] : [];
+    return validSchools(actor.getFlag(MODULE_ID, SCHOOLS_FLAG));
 }
 
 export function isMagicPower(item: Item): boolean {

@@ -20,6 +20,7 @@ import { log, warn } from "@/utils/logging";
 
 const ASPIRANTE_NAME = "aspirante a heroi";
 const ASPIRANTE_FLAG = "aspiranteHeroi";
+export const ASPIRANTE_ATTRIBUTE_FLAG = "aspiranteHeroiAtributo";
 const ATTR_BONUS = 1;
 
 function esc(s: string): string {
@@ -101,7 +102,7 @@ function priorAspiranteAEs(actor: ActorLike, itemUuid: string | undefined): stri
         .filter((id): id is string => Boolean(id));
 }
 
-async function applyAspirante(item: AspiranteItem, attrKey: string): Promise<void> {
+export async function applyAspirante(item: AspiranteItem, attrKey: string): Promise<void> {
     const actor = item.parent;
     if (!actor) { warn("Aspirante a herói: poder sem ator."); return; }
     if (!isValidAttr(attrKey)) { warn(`Aspirante a herói: atributo inválido "${attrKey}".`); return; }
@@ -151,11 +152,12 @@ function openAspiranteModal(item: AspiranteItem): void {
 
 export function setupAspiranteHeroi(): void {
     Hooks.on("createItem", (...args: unknown[]) => {
-        const item = args[0] as ItemLike & AspiranteItem;
+        const item = args[0] as ItemLike & AspiranteItem & { flags?: Record<string, Record<string, unknown>> };
         const userId = args[2] as string | undefined;
         if (!userId || userId !== game.user?.id) return;       // só quem adicionou escolhe
         if (!isAspiranteHeroiPoder(item)) return;
         if (item.parent?.type !== "character") return;          // só em personagens
+        if (item.flags?.[MODULE_ID]?.[ASPIRANTE_ATTRIBUTE_FLAG]) return;
         try { openAspiranteModal(item); }
         catch (err) { warn(`Aspirante a herói: falha ao abrir modal:`, err); }
     });
