@@ -17,7 +17,7 @@ import { allowsMinorDevotee, CETTE_OBLIGATIONS, isDivineClass } from "@/divindad
 import { hasClass, worshipedMinorDeity } from "@/divindades/minor-runtime";
 import { applyAspirante, ASPIRANTE_ATTRIBUTE_FLAG, buildAspiranteAE, isAspiranteHeroiPoder } from "@/aspirante-heroi";
 import { COMPLICATION_POWER_FLAG, qualifiesForClassComplicationPower } from "./complications";
-import { emptyEquipment, equipmentAccount, equipmentForClass, selectedKit, startingCoins, startingFunds, tibar, type EquipmentDraft } from "./equipment-market";
+import { emptyEquipment, equipmentAccount, equipmentForClass, isStartingEquipment, selectedKit, startingCoins, startingFunds, tibar, type EquipmentDraft } from "./equipment-market";
 import { marketStep, startingEquipmentStep } from "./equipment-step";
 import { applyEquipmentUpgrades, emptyUpgrades, upgradeCost } from "./equipment-upgrades";
 import { finishStartingMoneyRoll } from "./equipment-roll";
@@ -601,7 +601,7 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
     const deserter = ids.some(id => isDesertor(catalog.entries.get(id)!));
     if (deserter) {
         for (const name of ["Brunea", "Escudo Pesado", "Espada Bastarda", "Ração de Viagem"]) {
-            const entry = catalog.list(item => normalize(item.name) === normalize(name) && item.type !== "poder")[0];
+            const entry = catalog.list(item => normalize(item.name) === normalize(name) && item.type !== "poder" && isStartingEquipment(item))[0];
             if (entry) equipment.add(entry.uuid);
         }
     }

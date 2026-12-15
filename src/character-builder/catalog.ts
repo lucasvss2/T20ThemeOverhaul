@@ -9,6 +9,7 @@ export interface CatalogEntry {
     name: string;
     type: string;
     source: string;
+    compendiumSource?: string;
     subtype: string;
     category: string;
     system: Record<string, any>;
@@ -41,6 +42,7 @@ interface PackIndex {
     type: string;
     system?: Record<string, any>;
     flags?: Record<string, any>;
+    _stats?: Record<string, unknown>;
 }
 
 interface ItemPack {
@@ -52,7 +54,7 @@ interface ItemPack {
     getIndex(options: { fields: string[] }): Promise<{ contents: PackIndex[] }>;
 }
 
-const fields = ["type", "system.tipo", "system.subtipo", "system.source", "system.pericias", "system.pvPorNivel", "system.pmPorNivel", "system.niveis", "system.circulo", "system.escola", "system.atributos", "system.atributosDinamicos", "system.grants", "system.proficiencia", "system.propriedades", "system.preco", "system.espacos", "system.alcance", "system.rolls", "system.qtd", "system.upgrades", "system.description.value", `flags.${MODULE_ID}.divindade`];
+const fields = ["type", "system.tipo", "system.subtipo", "system.source", "system.pericias", "system.pvPorNivel", "system.pmPorNivel", "system.niveis", "system.circulo", "system.escola", "system.atributos", "system.atributosDinamicos", "system.grants", "system.proficiencia", "system.propriedades", "system.preco", "system.espacos", "system.alcance", "system.rolls", "system.qtd", "system.upgrades", "system.description.value", "_stats.compendiumSource", "flags.core.sourceId", `flags.${MODULE_ID}.divindade`];
 const relevant = new Set(["race", "classe", "origem", "poder", "magia", "arma", "equipamento", "consumivel", "tesouro"]);
 export const CUSTOM_ORIGIN = "builder:personalizada";
 const BESTIARY_VAMPIRE = `Compendium.${MODULE_ID}.racas-bestiario.Item.32f40e123f4e2882`;
@@ -99,7 +101,10 @@ function makeEntry(uuid: string, name: string, subtype: string, category: string
 
 function fromIndex(item: PackIndex, uuid: string, label: string): CatalogEntry {
     const system = item.system ?? {};
-    return { uuid, name: item.name, type: item.type, source: system.source || label, subtype: system.subtipo ?? "", category: system.tipo ?? "", system, flags: item.flags };
+    const compendiumSource = item._stats?.compendiumSource ?? item.flags?.core?.sourceId;
+    return { uuid, name: item.name, type: item.type, source: system.source || label,
+        compendiumSource: typeof compendiumSource === "string" ? compendiumSource : undefined,
+        subtype: system.subtipo ?? "", category: system.tipo ?? "", system, flags: item.flags };
 }
 
 export class CharacterCatalog {

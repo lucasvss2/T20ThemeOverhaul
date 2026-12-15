@@ -41,9 +41,15 @@ export function sourceBook(entry: CatalogEntry): string {
     return entry.source.split(/\s*\(p[áa]g\.|,\s*p\./i)[0].trim();
 }
 
-export function isCoreEquipment(entry: CatalogEntry): boolean {
-    return normalize(entry.source).includes("jogo do ano")
+const magicEquipmentPack = "Compendium.tormenta20.equipamentos-magicos.";
+const attackOnlyWeapons = new Set(["ataque desarmado", "escudo leve (arma)", "escudo pesado (arma)"]);
+
+export function isStartingEquipment(entry: CatalogEntry): boolean {
+    const core = normalize(entry.source).includes("jogo do ano")
         || (entry.uuid.startsWith("Compendium.tormenta20.equipamentos.Item.") && entry.source === "Equipamentos");
+    return core && ![entry.uuid, entry.compendiumSource].some(uuid => uuid?.startsWith(magicEquipmentPack))
+        && !Object.values(entry.system.upgrades ?? {}).some(Boolean)
+        && !(entry.type === "arma" && attackOnlyWeapons.has(normalize(entry.name)));
 }
 
 export function equipmentCategory(entry: CatalogEntry): string {
@@ -89,7 +95,7 @@ const originItems: Record<string, Array<string | [string, number]>> = {
 };
 
 export function equipmentForClass(stock: CatalogEntry[], className: string, extraShield: boolean, originName: string): { slots: StartingSlot[]; defaults: EquipmentLine[] } {
-    const core = stock.filter(isCoreEquipment);
+    const core = stock.filter(isStartingEquipment);
     const name = normalize(className);
     const origin = normalize(originName);
     const heavy = HEAVY_CLASSES.has(name);
