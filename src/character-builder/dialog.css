@@ -152,6 +152,48 @@ button.t20-sheet-level-pending:focus-visible {
 .t20-character-builder .builder-options { display: flex; flex-wrap: wrap; gap: .45rem; }
 .t20-character-builder .builder-options label { display: flex; align-items: center; border: 1px solid var(--builder-border); border-radius: .3rem; padding: 0 .45rem; }
 .t20-character-builder .builder-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .55rem; }
+.t20-character-builder .builder-attribute-switch { margin: 0; min-width: 0; padding: .25rem .55rem .4rem; border-radius: .25rem; }
+.t20-character-builder .builder-body .builder-attribute-toggle {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    min-height: 2rem;
+    gap: .6rem;
+    padding: .15rem .35rem;
+    border-radius: .25rem;
+    cursor: pointer;
+}
+.t20-character-builder .builder-attribute-toggle:has(input:focus-visible) {
+    outline: 2px solid var(--builder-accent);
+    outline-offset: 1px;
+}
+.t20-character-builder .builder-toggle-points { text-align: end; }
+.t20-character-builder :is(.builder-toggle-points, .builder-toggle-dice) { color: var(--builder-muted); }
+.t20-character-builder .builder-attribute-toggle input:not(:checked) ~ .builder-toggle-points,
+.t20-character-builder .builder-attribute-toggle input:checked ~ .builder-toggle-dice { color: var(--builder-text); font-weight: 700; }
+.t20-character-builder .builder-toggle-track {
+    position: relative;
+    display: block;
+    box-sizing: border-box;
+    inline-size: 2.6rem;
+    block-size: 1.45rem;
+    border: 1px solid var(--builder-border);
+    border-radius: 1rem;
+    background: var(--builder-field);
+}
+.t20-character-builder .builder-toggle-track::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: .15rem;
+    transform: translateY(-50%);
+    inline-size: 1rem;
+    block-size: 1rem;
+    border-radius: 50%;
+    background: var(--builder-accent);
+}
+.t20-character-builder .builder-attribute-toggle input:checked ~ .builder-toggle-track { border-color: var(--builder-accent); }
+.t20-character-builder .builder-attribute-toggle input:checked ~ .builder-toggle-track::before { inset-inline-start: auto; inset-inline-end: .15rem; }
 .t20-character-builder .builder-attribute-method { display: grid; gap: .55rem; min-width: 0; container-type: inline-size; }
 .t20-character-builder .builder-attribute-method p { margin: 0; }
 .t20-character-builder .builder-attribute-method p:empty { display: none; }

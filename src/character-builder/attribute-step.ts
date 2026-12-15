@@ -36,7 +36,7 @@ async function rollAttribute(): Promise<AttributeRoll> {
 }
 
 function wireAttributeControls(root: HTMLElement, selection: AttributeSelection): () => void {
-    const method = root.querySelector<HTMLSelectElement>("[name=attributeMethod]")!;
+    const method = root.querySelector<HTMLInputElement>("[name=attributeMethod]")!;
     const points = root.querySelector<HTMLElement>("[data-attribute-points]")!;
     const remaining = points.querySelector<HTMLElement>("[data-points-remaining]")!;
     const rollPanel = root.querySelector<HTMLElement>("[data-attribute-rolls]")!;
@@ -89,8 +89,8 @@ function wireAttributeControls(root: HTMLElement, selection: AttributeSelection)
     }
 
     method.addEventListener("change", () => {
-        points.hidden = method.value !== "points";
-        rollPanel.hidden = method.value !== "rolls";
+        points.hidden = method.checked;
+        rollPanel.hidden = !method.checked;
     });
     points.addEventListener("change", showRemaining);
     assignmentPanel.addEventListener("change", updateAvailableRolls);
@@ -122,10 +122,14 @@ function wireAttributeControls(root: HTMLElement, selection: AttributeSelection)
 export function chooseAttributes(selection: AttributeSelection, options: Pick<StepOptions, "title" | "back" | "content" | "save" | "validate">,
     apply: (traits: AttributeValues) => void) {
     return step({ ...options,
-        content: `<label>Método de geração<select name="attributeMethod">
-                <option value="points"${selection.method === "points" ? " selected" : ""}>Distribuir pontos</option>
-                <option value="rolls"${selection.method === "rolls" ? " selected" : ""}>Rolar dados</option>
-            </select></label>
+        content: `<fieldset class="builder-attribute-switch"><legend>Método de geração</legend>
+                <label class="builder-attribute-toggle">
+                    <input type="checkbox" role="switch" aria-label="Dados" class="builder-visually-hidden" name="attributeMethod" value="rolls"${selection.method === "rolls" ? " checked" : ""}>
+                    <span class="builder-toggle-points" aria-hidden="true">Pontos</span>
+                    <span class="builder-toggle-track" aria-hidden="true"></span>
+                    <span class="builder-toggle-dice" aria-hidden="true">Dados</span>
+                </label>
+            </fieldset>
             <section class="builder-attribute-method" data-attribute-points${selection.method !== "points" ? " hidden" : ""}>
                 <p data-points-remaining role="status"></p>
                 <div class="builder-grid">${ATTRIBUTE_KEYS.map(key => select(key, ATTRIBUTES[key], pointOptions, String(selection.points[key] ?? ""), { placeholder: "Selecione" })).join("")}</div>
