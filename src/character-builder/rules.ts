@@ -4,7 +4,51 @@ export const ATTRIBUTES = { for: "Força", des: "Destreza", con: "Constituição
 export type Attribute = keyof typeof ATTRIBUTES;
 export const ATTRIBUTE_KEYS = Object.keys(ATTRIBUTES) as Attribute[];
 export const ATTRIBUTE_COST = new Map([[-1, -1], [0, 0], [1, 1], [2, 2], [3, 4], [4, 7]]);
+export const ATTRIBUTE_POINT_BUDGET = 10;
 export const MAX_LEVEL = 20;
+
+export const zeroAttributes = (): Record<Attribute, number> => ({ for: 0, des: 0, con: 0, int: 0, sab: 0, car: 0 });
+
+export function attributePointsRemaining(values: readonly number[]): number | undefined {
+    const costs = values.map(value => ATTRIBUTE_COST.get(value));
+    if (costs.length !== ATTRIBUTE_KEYS.length || costs.some(cost => cost === undefined)) return undefined;
+    return costs.reduce<number>((remaining, cost) => remaining - (cost ?? 0), ATTRIBUTE_POINT_BUDGET);
+}
+
+export interface AttributeRoll {
+    dice: readonly { result: number; active: boolean }[];
+    total: number;
+}
+
+export const attributeFromRoll = (total: number): number => Math.max(-2, Math.floor((total - 10) / 2));
+
+export interface AttributeRollSet {
+    results: AttributeRoll[];
+    rerolls: number;
+    sum: number;
+}
+
+export async function generateAttributeRolls(roll: () => Promise<AttributeRoll>, signal?: AbortSignal): Promise<AttributeRollSet> {
+    const results: AttributeRoll[] = [];
+    const next = () => { signal?.throwIfAborted(); return roll(); };
+    for (const _attribute of ATTRIBUTE_KEYS) results.push(await next());
+    let rerolls = 0;
+    let sum = results.reduce((total, result) => total + attributeFromRoll(result.total), 0);
+    while (sum < 6) {
+        const lowest = results.reduce((index, result, i) => result.total < results[index].total ? i : index, 0);
+        const replacement = await next();
+        sum += attributeFromRoll(replacement.total) - attributeFromRoll(results[lowest].total);
+        results[lowest] = replacement;
+        rerolls++;
+    }
+    return { results, rerolls, sum };
+}
+
+export function usesRolledAttributes(values: readonly number[], rolls: AttributeRollSet): boolean {
+    const compare = (a: number, b: number) => a - b;
+    const available = rolls.results.map(result => attributeFromRoll(result.total)).sort(compare);
+    return values.length === available.length && [...values].sort(compare).every((value, index) => value === available[index]);
+}
 
 export function normalize(value: string): string {
     return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase();

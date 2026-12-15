@@ -7,11 +7,12 @@ export function escapeHtml(value: unknown): string {
     return String(value ?? "").replace(/[&<>"']/g, character => entities[character]);
 }
 
-export function select(name: string, label: string, options: Option[], selected: string, opts: { required?: boolean; search?: boolean } = {}): string {
+export function select(name: string, label: string, options: Option[], selected: string, opts: { required?: boolean; search?: boolean; placeholder?: string } = {}): string {
     const id = `t20-build-${name}`;
     const search = opts.search ? `<label class="builder-search">Buscar ${escapeHtml(label.toLowerCase())}<span><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" data-search="${id}" autocomplete="off" placeholder="Nome ou fonte"></span></label>` : "";
     const choices = options.map(option => `<option value="${escapeHtml(option.value)}"${selected === option.value ? " selected" : ""}>${escapeHtml(option.label + (option.source ? ` · ${option.source}` : ""))}</option>`).join("");
-    return `${search}<label>${escapeHtml(label)}<select id="${id}" name="${escapeHtml(name)}"${opts.required ? " required" : ""}><option value="">${opts.required ? "Selecione" : "Nenhum"}</option>${choices}</select></label>`;
+    const placeholder = escapeHtml(opts.placeholder ?? (opts.required ? "Selecione" : "Nenhum"));
+    return `${search}<label>${escapeHtml(label)}<select id="${id}" name="${escapeHtml(name)}"${opts.required ? " required" : ""}><option value="">${placeholder}</option>${choices}</select></label>`;
 }
 
 export function numberField(name: string, label: string, value: number | string, min: number, max?: number): string {

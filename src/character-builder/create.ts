@@ -5,10 +5,11 @@ import { canCastArcaneClass, isWynllaPower, isWynllaSpellChoice, WYNLLA_ORIGINS,
 import { T20_SKILLS } from "@/hidden-test/skills";
 import { warn } from "@/utils/logging";
 import { CharacterCatalog, CUSTOM_ORIGIN, type CatalogEntry, type ItemSource } from "./catalog";
-import { ageBand, ageSummary, ATTRIBUTE_COST, ATTRIBUTE_KEYS, ATTRIBUTES, classSkills, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, type Attribute } from "./rules";
+import { ageBand, ageSummary, ATTRIBUTE_KEYS, ATTRIBUTES, classSkills, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, zeroAttributes, type Attribute } from "./rules";
 import { checklist, classAbilities, chooseLevel, entryOptions, powerChoices, value, values, type LevelChoice } from "./choices";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
 import { raceGrants, racialAttributeChoiceCount } from "./race-options";
+import { chooseAttributes, initialAttributeSelection } from "./attribute-step";
 import { escapeHtml, numberField, select, step, walk, type Option, type Step } from "./dialog";
 import { CHARACTER_SCHOOLS_FLAG, MAGIMARCIAL_SCHOOLS_FLAG } from "./spell-schools";
 import { allowsMinorDevotee, CETTE_OBLIGATIONS, isDivineClass } from "@/divindades/minor-catalog";
@@ -21,7 +22,6 @@ export interface CreationSettings { maxBase: number; variedAges: boolean; compli
 export const CREATION_DEFAULTS: CreationSettings = { maxBase: 1, variedAges: false, complications: false };
 const skills: Option[] = [...T20_SKILLS, { key: "ofic", label: "Ofício" }].map(skill => ({ value: skill.key, label: skill.label }));
 const attributes = ATTRIBUTE_KEYS.map(key => ({ value: key, label: ATTRIBUTES[key] }));
-const attributeValues = [...ATTRIBUTE_COST.keys()].map(number => ({ value: String(number), label: String(number) }));
 const initialMoney = [0, 0, 300, 600, 1000, 2000, 3000, 5000, 7000, 10000, 13000, 19000, 27000, 36000, 49000, 66000, 88000, 110000, 150000, 200000, 260000];
 
 export interface CharacterActor extends FoundryActor {
@@ -84,6 +84,7 @@ interface Draft {
     name: string;
     age: string;
     traits: Record<Attribute, number>;
+    attributeSelection: ReturnType<typeof initialAttributeSelection>;
     racial: string[];
     alternatives: string[];
     classSkills: string[];
@@ -107,7 +108,7 @@ interface Draft {
 }
 
 const initialDraft = (): Draft => ({
-    race: "", initial: "", origin: "", deity: "", base: 1, name: "", age: "", traits: { for: 2, des: 1, con: 2, int: 1, sab: 0, car: 0 }, racial: [],
+    race: "", initial: "", origin: "", deity: "", base: 1, name: "", age: "", traits: zeroAttributes(), attributeSelection: initialAttributeSelection(), racial: [],
     alternatives: [], classSkills: [], extraSkills: [], versatile: [], versatilePower: "", originBenefits: [], originPowers: [], cosmopolitanPower: "", aspiranteAttribute: "", nativeWynlla: false, adultChoice: false, ageComplications: [], adultPower: "",
     complication: "", complicationPower: "", granted: [], equipment: [], image: "", token: "",
 });
@@ -239,22 +240,18 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
             const options = matching(attributes, Array.from(dynamic?.value ?? []));
             const description = dynamic?.description || "Bônus racial de +1";
             const count = racialAttributeChoiceCount(selectedRace.name, description, options.length);
-            return step({ title: "Criar personagem · Atributos", back,
-                content: `<p>Distribua até 10 pontos. Os ajustes da raça e da idade serão incluídos na ficha.</p><div class="builder-grid">${attributes.map(option => select(option.value, option.label, attributeValues, String(draft.traits[option.value as Attribute]), { required: true })).join("")}</div>
-                    ${checklist(description, "racial", options, draft.racial, count)}
+            return chooseAttributes(draft.attributeSelection, { title: "Criar personagem · Atributos", back,
+                content: `${checklist(description, "racial", options, draft.racial, count)}
                     ${aspirante() ? select("aspirante", "Atributo de Aspirante a herói (+1)", attributes, draft.aspiranteAttribute, { required: true }) : ""}`,
                 save(data) {
-                    for (const key of ATTRIBUTE_KEYS) draft.traits[key] = value(data, key) ? Number(value(data, key)) : NaN;
                     draft.racial = values(data, "racial");
                     draft.aspiranteAttribute = value(data, "aspirante");
                 },
                 validate() {
-                    const points = Object.values(draft.traits).map(score => ATTRIBUTE_COST.get(score));
-                    if (points.some(point => point === undefined) || points.reduce<number>((total, point) => total + (point ?? 0), 0) > 10) return "Escolha os seis atributos usando até 10 pontos.";
                     if (draft.racial.length !== count) return `Escolha ${count} ${count === 1 ? "atributo para o bônus racial" : "atributos para os bônus raciais"}.`;
                     if (aspirante() && !attributes.some(option => option.value === draft.aspiranteAttribute)) return "Escolha o atributo de Aspirante a herói.";
                 },
-            });
+            }, traits => { draft.traits = traits; });
         } },
         { show: back => {
             const plan = classPlan();
