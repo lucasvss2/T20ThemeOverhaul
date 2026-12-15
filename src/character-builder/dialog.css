@@ -36,9 +36,25 @@ button.t20-sheet-level-pending:focus-visible {
 .t20-character-builder .builder-body label:has(input:checked) { border-color: var(--builder-accent); background: #3b2e1d; }
 .t20-character-builder .builder-body :is(input[type=checkbox], input[type=radio]) { accent-color: var(--builder-accent); }
 .t20-character-builder .builder-body input::placeholder { color: var(--builder-muted); opacity: 1; }
-.t20-character-builder .builder-search span { display: flex; gap: .6rem; align-items: center; }
-.t20-character-builder .builder-search i { color: var(--builder-accent); }
-.t20-character-builder .builder-search input { flex: 1; }
+.t20-character-builder .builder-search > span {
+    position: relative;
+    display: grid;
+    min-inline-size: 0;
+}
+.t20-character-builder .builder-search i {
+    position: absolute;
+    inset-inline-start: .625rem;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    color: var(--builder-accent);
+    pointer-events: none;
+}
+.t20-character-builder .builder-search input[type="search"] {
+    box-sizing: border-box;
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding-inline-start: 2rem;
+}
 .t20-character-builder .builder-options { display: flex; flex-wrap: wrap; gap: .45rem; }
 .t20-character-builder .builder-options label { display: flex; align-items: center; border: 1px solid var(--builder-border); border-radius: .3rem; padding: 0 .45rem; }
 .t20-character-builder .builder-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .55rem; }
