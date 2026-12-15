@@ -101,6 +101,11 @@ button.t20-sheet-level-pending:focus-visible {
     appearance: none;
     cursor: pointer;
 }
+/* The card draws the radio indicator, so suppress Foundry's icon layers. */
+.t20-character-builder .builder-card-choice > input[type="radio"]::before,
+.t20-character-builder .builder-card-choice > input[type="radio"]::after {
+    content: none;
+}
 .t20-character-builder .builder-card .builder-card-choice input:checked {
     border-color: var(--builder-accent);
     background: var(--builder-accent);
