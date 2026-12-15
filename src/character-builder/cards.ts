@@ -5,6 +5,7 @@ import { normalize } from "./rules";
 export interface CardOption extends Option {
     name?: string;
     description?: string;
+    unavailable?: boolean;
 }
 
 export function descriptionText(html: string | undefined): string {
@@ -22,20 +23,25 @@ export function entryCard(option: Option, entry: CatalogEntry | undefined): Card
     return { ...option, name: entry?.name, description: [stats, description].filter(Boolean).join("\n\n") };
 }
 
-export function cardPicker(name: string, label: string, options: CardOption[], selected: string): string {
+export function cardPicker(name: string, label: string, options: CardOption[], selection: string | { selected: readonly string[]; limit: number }): string {
     const id = `t20-build-${name}-preview`;
-    const cards = options.map((option, index) => `<article class="builder-card" data-card-name="${escapeHtml(normalize(option.name ?? option.label))}">
+    const multiple = typeof selection !== "string";
+    const selected = new Set(multiple
+        ? selection.selected.filter(value => options.some(option => option.value === value && !option.unavailable)).slice(0, selection.limit)
+        : [selection]);
+    const cards = options.map((option, index) => `<article class="builder-card" data-card-name="${escapeHtml(normalize(option.name ?? option.label))}"${option.unavailable ? " data-card-unavailable hidden" : ""}>
         <label class="builder-card-choice">
-            <input type="radio" name="${escapeHtml(name)}" value="${escapeHtml(option.value)}" aria-label="${escapeHtml(option.label)}" aria-describedby="${id}-source-${index} ${id}-description-${index}"${selected === option.value ? " checked" : ""}>
+            <input type="${multiple ? "checkbox" : "radio"}" name="${escapeHtml(name)}" value="${escapeHtml(option.value)}" aria-label="${escapeHtml(option.label)}" aria-describedby="${id}-source-${index} ${id}-description-${index}"${selected.has(option.value) ? " checked" : ""}${option.unavailable ? " disabled" : ""}>
             <span class="builder-card-title" data-card-text>${escapeHtml(option.label)}</span>
             <span class="builder-card-source" id="${id}-source-${index}" data-card-text>${escapeHtml(option.source)}</span>
             <span class="builder-card-description" id="${id}-description-${index}" data-card-text>${escapeHtml(option.description)}</span>
         </label>
         <button type="button" class="builder-card-more" aria-label="Ler mais sobre ${escapeHtml(option.label)}" aria-controls="${id}" aria-expanded="false" hidden>Ler mais</button>
     </article>`).join("");
+    const search = `<label class="builder-search">Buscar ${escapeHtml(label.toLowerCase())}<span><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" data-card-search autocomplete="off" placeholder="Nome"></span></label>`;
     return `<section class="builder-card-picker" aria-label="${escapeHtml(label)}">
-        <label class="builder-search">Buscar ${escapeHtml(label.toLowerCase())}<span><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" data-card-search autocomplete="off" placeholder="Nome"></span></label>
-        <div class="builder-card-grid" role="radiogroup" aria-label="${escapeHtml(label)}">${cards}</div>
+        ${multiple ? `<div class="builder-card-toolbar">${search}<output id="${id}-count" data-card-limit="${selection.limit}"></output></div>` : search}
+        <div class="builder-card-grid" role="${multiple ? "group" : "radiogroup"}" aria-label="${escapeHtml(label)}"${multiple ? ` aria-describedby="${id}-count"` : ""}>${cards}</div>
         <p class="builder-muted" role="status" data-card-empty${options.length ? " hidden" : ""}>Nenhuma opção encontrada.</p>
         <div class="builder-card-preview" id="${id}" popover="manual" role="region" aria-labelledby="${id}-title">
             <header><strong class="builder-card-title" id="${id}-title"></strong><button type="button" data-card-close aria-label="Fechar descrição"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></header>
@@ -54,14 +60,17 @@ function wirePicker(picker: HTMLElement): () => void {
     const search = picker.querySelector<HTMLInputElement>("[data-card-search]")!;
     const grid = picker.querySelector<HTMLElement>(".builder-card-grid")!;
     const empty = picker.querySelector<HTMLElement>("[data-card-empty]")!;
+    const counter = picker.querySelector<HTMLOutputElement>("[data-card-limit]");
+    const limit = Number(counter?.dataset.cardLimit);
     const preview = picker.querySelector<HTMLElement>(".builder-card-preview")!;
     const closeButton = preview.querySelector<HTMLButtonElement>("[data-card-close]")!;
+    const selectButton = preview.querySelector<HTMLButtonElement>("[data-card-select]")!;
     const fullText = Array.from(preview.querySelectorAll<HTMLElement>(".builder-card-title, .builder-card-source, .builder-card-description"));
     const cards = Array.from(grid.querySelectorAll<HTMLElement>(".builder-card"), element => ({
         element,
         fields: Array.from(element.querySelectorAll<HTMLElement>("[data-card-text]")),
         more: element.querySelector<HTMLButtonElement>(".builder-card-more")!,
-        radio: element.querySelector<HTMLInputElement>("input")!,
+        input: element.querySelector<HTMLInputElement>("input")!,
     }));
     type Card = typeof cards[number];
     let active: Card | undefined;
@@ -69,6 +78,16 @@ function wirePicker(picker: HTMLElement): () => void {
     let timer = 0;
     const listener = new AbortController();
     const options = { signal: listener.signal };
+
+    function syncSelection(): void {
+        if (!counter) return;
+        const count = cards.filter(card => card.input.checked).length;
+        const message = `${count} de ${limit} ${limit === 1 ? "selecionado" : "selecionados"}`;
+        if (counter.value !== message) counter.value = message;
+        for (const { input, element } of cards) {
+            input.disabled = element.hasAttribute("data-card-unavailable") || (!input.checked && count >= limit);
+        }
+    }
 
     function dismiss(restoreFocus = false): void {
         window.clearTimeout(timer);
@@ -92,6 +111,8 @@ function wirePicker(picker: HTMLElement): () => void {
         active = card;
         explicit = requested;
         fullText.forEach((field, index) => { field.textContent = card.fields[index].textContent; });
+        selectButton.disabled = card.input.disabled;
+        selectButton.textContent = counter && card.input.checked ? "Desmarcar" : "Selecionar";
         const { left, top, width } = card.element.getBoundingClientRect();
         const viewport = document.documentElement;
         const size = Math.min(viewport.clientWidth - 16, 448, Math.max(width + 32, 288));
@@ -111,18 +132,22 @@ function wirePicker(picker: HTMLElement): () => void {
         }
     }
 
-    search.addEventListener("input", () => {
+    function filter(): void {
         dismiss();
         const term = normalize(search.value);
         let found = false;
         for (const { element } of cards) {
-            element.hidden = !element.dataset.cardName!.includes(term);
+            element.hidden = element.hasAttribute("data-card-unavailable") || !element.dataset.cardName!.includes(term);
             if (!element.hidden) found = true;
         }
         empty.hidden = found;
         grid.scrollTop = 0;
+        syncSelection();
         measure();
-    }, options);
+    }
+
+    search.addEventListener("input", filter, options);
+    if (counter) grid.addEventListener("change", syncSelection, options);
 
     for (const card of cards) {
         card.element.addEventListener("pointerenter", event => {
@@ -141,12 +166,12 @@ function wirePicker(picker: HTMLElement): () => void {
         if (explicit && event.relatedTarget instanceof Node && !preview.contains(event.relatedTarget)) dismiss();
     });
     closeButton.addEventListener("click", () => dismiss(explicit));
-    preview.querySelector("[data-card-select]")!.addEventListener("click", () => {
+    selectButton.addEventListener("click", () => {
         if (!active) return;
-        const { radio } = active;
+        const { input } = active;
         dismiss();
-        radio.click();
-        radio.focus({ preventScroll: true });
+        input.click();
+        input.focus({ preventScroll: true });
     });
     window.addEventListener("keydown", event => {
         if (event.key !== "Escape" || !active) return;
@@ -163,7 +188,7 @@ function wirePicker(picker: HTMLElement): () => void {
     window.addEventListener("resize", () => dismiss(), options);
     const resize = new ResizeObserver(measure);
     resize.observe(grid);
-    measure();
+    filter();
     return () => {
         dismiss();
         listener.abort();

@@ -297,18 +297,25 @@ function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationS
     const slots = band?.originLimit ?? (origin.regional ? 1 : 2);
     const complicationCount = band?.name === "Adulto" ? Number(draft.adultChoice) : band?.complications ?? 0;
     const ageOptions = catalog.list(entry => entry.uuid.startsWith("age:"));
-    const powers = custom ? general : origin.powers.map(id => catalog.entries.get(id)!).filter(Boolean);
+    const powers = custom ? [...general] : origin.powers.map(id => catalog.entries.get(id)!).filter(Boolean);
     if (normalize(origin.name) === "soldado") powers.push(...general.filter(entry => normalize(entry.subtype) === "combate"));
     const regionalWynlla = WYNLLA_ORIGINS.has(normalize(origin.name)) ? general.find(isWynllaPower) : undefined;
     if (regionalWynlla && !powers.some(entry => entry.uuid === regionalWynlla.uuid)) powers.push(regionalWynlla);
     const originSkills = excluding(custom ? skills : matching(skills, origin.skills), trained);
-    const originChoices: Option[] = [...entryOptions(powers), ...originSkills.map(skill => ({ ...skill, value: `skill:${skill.value}`, label: `Treino em ${skill.label}` }))];
+    const distinctPowers = [...new Map(powers.map(power => [power.uuid, power])).values()];
+    const originChoices: CardOption[] = [
+        ...entryOptions(distinctPowers).map(option => ({
+            ...entryCard(option, catalog.entries.get(option.value)),
+            unavailable: option.value === regionalWynlla?.uuid && !draft.nativeWynlla,
+        })),
+        ...originSkills.map(skill => ({ ...skill, value: `skill:${skill.value}`, label: `Treino em ${skill.label}` })),
+    ];
     const slotsToChoose = origin.regional ? 0 : slots;
     const standardComplications = catalog.list(entry => entry.category === "complicacao" && !entry.uuid.startsWith("age:") && (!entry.subtype || normalize(entry.subtype) === normalize(catalog.entries.get(draft.initial)?.name ?? "")));
     return step({ title: "Criar personagem · Benefícios da origem", back,
         content: `<p><strong>${escapeHtml(origin.name)}</strong>${origin.regional && slots ? ` · ${escapeHtml(origin.source)}` : ""}</p>
             ${regionalWynlla && slotsToChoose ? `<label class="t20-wynlla-native"><input type="checkbox" name="nativeWynlla"${draft.nativeWynlla ? " checked" : ""}> Nativo de Wynlla</label>` : ""}
-            ${slotsToChoose ? Array.from({ length: slotsToChoose }, (_, i) => select(`origin${i}`, `Benefício ${i + 1}`, originChoices, draft.originBenefits[i] ?? "", { required: true, search: true })).join("") : slots ? "<p>O benefício regional consta no item de origem.</p>" : "<p>A faixa etária tem zero benefícios de origem.</p>"}
+            ${slotsToChoose ? cardPicker("originBenefit", "Benefícios da origem", originChoices, { selected: draft.originBenefits, limit: slotsToChoose }) : slots ? "<p>O benefício regional consta no item de origem.</p>" : "<p>A faixa etária tem zero benefícios de origem.</p>"}
             ${band?.name === "Adulto" ? `<label><input type="checkbox" name="adult"${draft.adultChoice ? " checked" : ""}> Escolher um poder geral com uma complicação de idade</label>` : ""}
             ${band?.name === "Adulto" ? `<div data-adult>${select("adultPower", "Poder geral da idade", entryOptions(general), draft.adultPower, { search: true })}</div>` : ""}
             <div data-age-choices>${checklist("Complicações de idade", "ageChoices", entryOptions(ageOptions), draft.ageComplications, band?.name === "Adulto" ? 1 : complicationCount)}</div>
@@ -316,17 +323,12 @@ function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationS
         setup(root) {
             const nativeWynlla = root.querySelector<HTMLInputElement>("[name=nativeWynlla]");
             if (nativeWynlla && regionalWynlla) {
-                const sync = () => {
-                    for (const field of root.querySelectorAll<HTMLSelectElement>("select[name^=origin]")) {
-                        const option = [...field.options].find(entry => entry.value === regionalWynlla.uuid);
-                        if (!option) continue;
-                        if (!nativeWynlla.checked && option.selected) field.value = "";
-                        option.disabled = !nativeWynlla.checked;
-                        option.hidden = !nativeWynlla.checked;
-                    }
-                };
-                nativeWynlla.addEventListener("change", sync);
-                sync();
+                const input = Array.from(root.querySelectorAll<HTMLInputElement>('[name="originBenefit"]')).find(field => field.value === regionalWynlla.uuid);
+                nativeWynlla.addEventListener("change", () => {
+                    input?.closest(".builder-card")?.toggleAttribute("data-card-unavailable", !nativeWynlla.checked);
+                    if (input && !nativeWynlla.checked) input.checked = false;
+                    root.querySelector("[data-card-search]")?.dispatchEvent(new Event("input"));
+                });
             }
             const adult = root.querySelector<HTMLInputElement>("[name=adult]");
             if (adult) {
@@ -336,9 +338,10 @@ function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationS
                 adult.addEventListener("change", sync);
                 sync();
             }
+            return wireCardPickers(root);
         },
         save(data) {
-            draft.originBenefits = Array.from({ length: slotsToChoose }, (_, i) => value(data, `origin${i}`)).filter(Boolean);
+            draft.originBenefits = values(data, "originBenefit");
             draft.nativeWynlla = data.has("nativeWynlla");
             draft.originPowers = origin.regional && slots ? [...origin.powers] : draft.originBenefits.filter(id => !id.startsWith("skill:"));
             draft.adultChoice = data.has("adult");
@@ -348,7 +351,7 @@ function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationS
             draft.complicationPower = draft.complication ? value(data, "complicationPower") : "";
         },
         validate() {
-            if (draft.originBenefits.length !== slotsToChoose || !unique(draft.originBenefits)) return "Complete os benefícios da origem com opções distintas.";
+            if (draft.originBenefits.length !== slotsToChoose) return `Escolha ${slotsToChoose} ${slotsToChoose === 1 ? "benefício" : "benefícios"} da origem.`;
             if (regionalWynlla && draft.originPowers.includes(regionalWynlla.uuid) && !draft.nativeWynlla) return "Essa origem oferece Presente de Wynlla a personagens nativos da região.";
             if (custom && slots === 2 && !draft.originPowers.length) return "A origem Personalizada exige dois poderes ou um poder e uma perícia.";
             if (normalize(origin.name) === "soldado" && draft.originPowers.filter(id => normalize(catalog.entries.get(id)?.subtype ?? "") === "combate").length > 1) return "Soldado concede até um poder de combate.";
