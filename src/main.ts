@@ -30,6 +30,7 @@ import { setupBriga } from "./briga/index";
 import { setupAreaSpells } from "./area-spells/index";
 import { diagnoseAuras } from "./area-spells/aura-sagrada";
 import { setupSkillsMenu } from "./ui/skills-menu";
+import { setupCharacterBuilder } from "./character-builder";
 import { setupSheetRedesign } from "./sheet/index";
 import { setupEncounterRoller } from "./encounter-roller/index";
 import { setupTreasure } from "./treasure/index";
@@ -191,6 +192,7 @@ Hooks.once("setup", () => {
     setupSlipperyArea();
     setupTemeroso();
     setupSkillsMenu();   // antes de area-spells: estes registram ações no menu
+    setupCharacterBuilder();
     setupAreaSpells();
     setupVelocidade();            // Velocidade: sustain automático (1 PM/turno) + cancelar via skills-menu
     setupMenteDivina();           // Mente Divina: alvo escolhe o atributo via pop-up (aprimoramentos cobertos)

@@ -1,0 +1,56 @@
+import { MODULE_ID } from "@/constants";
+import { registerSkillAction } from "@/ui/skills-menu";
+import { warn } from "@/utils/logging";
+import { CREATION_DEFAULTS, CREATION_SETTING, creationSettings, openCharacterCreator } from "./create";
+import { escapeHtml, numberField, step } from "./dialog";
+import { value } from "./choices";
+import { DEFAULT_LEVEL_UP_SOUND, LEVEL_UP_SOUND, notifyLevelUp, setupProgression } from "./progression";
+import { MAX_LEVEL } from "./rules";
+
+function report(error: unknown): void {
+    warn("Criador de personagens", error);
+    ui.notifications.error(error instanceof Error ? error.message : "Não foi possível concluir a operação.");
+}
+
+class CreationSettingsMenu extends foundry.applications.api.ApplicationV2 {
+    override async render(_options?: boolean | { force?: boolean }): Promise<this> {
+        await this.configure().catch(report);
+        return this;
+    }
+
+    private async configure(): Promise<void> {
+        if (!game.user?.isGM) return;
+        const next = creationSettings();
+        let epic = Boolean(game.settings.get("tormenta20", "progressiveDefense"));
+        let sound = String(game.settings.get(MODULE_ID, LEVEL_UP_SOUND) ?? "");
+        const action = await step({ title: "Configurações do criador de personagens", confirm: "Salvar configurações",
+            content: `${numberField("maxBase", "Nível máximo de criação", next.maxBase, 1, MAX_LEVEL)}
+                <div class="builder-options"><label><input name="variedAges" type="checkbox"${next.variedAges ? " checked" : ""}> Idades Variadas</label>
+                <label><input name="epic" type="checkbox"${epic ? " checked" : ""}> Defesa Épica</label>
+                <label><input name="complications" type="checkbox"${next.complications ? " checked" : ""}> Complicações</label></div>
+                <label>Som de Level UP!!!<input name="sound" type="text" value="${escapeHtml(sound)}" placeholder="Caminho de áudio nos dados do Foundry"></label>`,
+            save(data) { next.maxBase = Number(value(data, "maxBase")); next.variedAges = data.has("variedAges"); next.complications = data.has("complications"); epic = data.has("epic"); sound = value(data, "sound").trim(); },
+            validate() {
+                if (!Number.isInteger(next.maxBase) || next.maxBase < 1 || next.maxBase > MAX_LEVEL) return "Informe um nível máximo entre 1 e 20.";
+                if (/^[\w+.-]+:/.test(sound) && !/^https?:\/\//i.test(sound)) return "Use um caminho do Foundry ou uma URL HTTP(S) para o áudio.";
+            },
+        });
+        if (action !== "next" || !game.user?.isGM) return;
+        await game.settings.set(MODULE_ID, CREATION_SETTING, next);
+        if (game.settings.get(MODULE_ID, LEVEL_UP_SOUND) !== sound) await game.settings.set(MODULE_ID, LEVEL_UP_SOUND, sound);
+        if (game.settings.get("tormenta20", "progressiveDefense") !== epic) await game.settings.set("tormenta20", "progressiveDefense", epic);
+    }
+}
+
+export function setupCharacterBuilder(): void {
+    game.settings.register(MODULE_ID, CREATION_SETTING, { scope: "world", type: Object, default: CREATION_DEFAULTS, config: false });
+    game.settings.register(MODULE_ID, LEVEL_UP_SOUND, { scope: "world", type: String, default: DEFAULT_LEVEL_UP_SOUND, config: false });
+    game.settings.registerMenu?.(MODULE_ID, "characterCreationMenu", { name: "Criador de personagens", label: "Configurar criador", icon: "fa-solid fa-sliders", restricted: true, type: CreationSettingsMenu });
+    registerSkillAction({ id: "t20-character-create", label: "Criar personagem", icon: "fa-solid fa-user-plus", isVisible: () => Boolean(game.user),
+        onClick: () => openCharacterCreator().catch(report),
+    });
+    registerSkillAction({ id: "t20-character-level-up", label: "Level UP!!!", icon: "fa-solid fa-circle-up", isVisible: () => Boolean(game.user?.isGM),
+        onClick: () => notifyLevelUp().catch(report),
+    });
+    setupProgression();
+}

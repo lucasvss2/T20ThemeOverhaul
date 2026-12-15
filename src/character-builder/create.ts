@@ -1,0 +1,438 @@
+import { MODULE_ID } from "@/constants";
+import { T20_SKILLS } from "@/hidden-test/skills";
+import { warn } from "@/utils/logging";
+import { CharacterCatalog, CUSTOM_ORIGIN, type CatalogEntry, type ItemSource } from "./catalog";
+import { ageBand, ageSummary, ATTRIBUTE_COST, ATTRIBUTE_KEYS, ATTRIBUTES, classSkills, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, type Attribute } from "./rules";
+import { checklist, classAbilities, chooseLevel, entryOptions, powerChoices, value, values, type LevelChoice } from "./choices";
+import { escapeHtml, numberField, select, step, walk, type Option, type Step } from "./dialog";
+
+export const CREATION_SETTING = "characterCreation";
+export interface CreationSettings { maxBase: number; variedAges: boolean; complications: boolean }
+export const CREATION_DEFAULTS: CreationSettings = { maxBase: 1, variedAges: false, complications: false };
+const skills: Option[] = [...T20_SKILLS, { key: "ofic", label: "Ofício" }].map(skill => ({ value: skill.key, label: skill.label }));
+const attributes = ATTRIBUTE_KEYS.map(key => ({ value: key, label: ATTRIBUTES[key] }));
+const attributeValues = [...ATTRIBUTE_COST.keys()].map(number => ({ value: String(number), label: String(number) }));
+const initialMoney = [0, 0, 300, 600, 1000, 2000, 3000, 5000, 7000, 10000, 13000, 19000, 27000, 36000, 49000, 66000, 88000, 110000, 150000, 200000, 260000];
+
+export interface CharacterActor extends FoundryActor {
+    nivel: number;
+    reset(): void;
+    sheet?: { render(force?: boolean): unknown; element?: HTMLElement | JQuery };
+    testUserPermission(user: unknown, level: string): boolean;
+    delete(): Promise<unknown>;
+    getLevelExp?(level: number): number;
+    updateEmbeddedDocuments(type: string, data: Record<string, unknown>[]): Promise<unknown[]>;
+}
+
+function actorClass() {
+    return (globalThis as unknown as { Actor: { implementation: { canUserCreate(user: unknown): boolean; create(data: Record<string, unknown>): Promise<CharacterActor | undefined> } } }).Actor.implementation;
+}
+
+export function canCreateCharacter(): boolean {
+    return Boolean(game.user && actorClass().canUserCreate(game.user));
+}
+
+export function creationSettings(): CreationSettings {
+    const stored = game.settings.get(MODULE_ID, CREATION_SETTING) as Partial<CreationSettings> | undefined;
+    return { ...CREATION_DEFAULTS, ...stored };
+}
+
+export async function embedCharacterItems(actor: CharacterActor, items: ItemSource[]): Promise<void> {
+    if (!items.length) return;
+    const legacy = (CONFIG as unknown as { ActiveEffect?: { legacyTransferral?: boolean } }).ActiveEffect?.legacyTransferral;
+    const transferred = new Set<string>();
+    if (legacy) for (const item of items) {
+        for (const effect of item.effects ?? []) {
+            if (effect.transfer !== true) continue;
+            effect._id ??= randomID();
+            transferred.add(String(effect._id));
+        }
+    }
+    await actor.createEmbeddedDocuments("Item", items.map(item => ({ ...item })), { keepId: true, keepEmbeddedIds: true });
+    const ready = () => [...transferred].every(id => actor.effects?.contents.some(effect => effect.id === id));
+    if (ready()) return;
+    // The v13 legacy transfer writes Actor effects just after embedded Item creation.
+    await new Promise<void>(resolve => {
+        const finish = () => { Hooks.off("createActiveEffect", hook); clearTimeout(timeout); resolve(); };
+        const hook = Hooks.on("createActiveEffect", () => { if (ready()) finish(); });
+        const timeout = setTimeout(finish, 2500);
+        if (ready()) finish();
+    });
+}
+
+interface Draft {
+    race: string;
+    initial: string;
+    origin: string;
+    deity: string;
+    base: number;
+    name: string;
+    age: string;
+    traits: Record<Attribute, number>;
+    racial: string[];
+    alternatives: string[];
+    classSkills: string[];
+    extraSkills: string[];
+    versatile: string[];
+    versatilePower: string;
+    originBenefits: string[];
+    originPowers: string[];
+    adultChoice: boolean;
+    ageComplications: string[];
+    adultPower: string;
+    complication: string;
+    complicationPower: string;
+    granted: string[];
+    equipment: string[];
+    image: string;
+    token: string;
+}
+
+const initialDraft = (): Draft => ({
+    race: "", initial: "", origin: "", deity: "", base: 1, name: "", age: "", traits: { for: 2, des: 1, con: 2, int: 1, sab: 0, car: 0 }, racial: [],
+    alternatives: [], classSkills: [], extraSkills: [], versatile: [], versatilePower: "", originBenefits: [], originPowers: [], adultChoice: false, ageComplications: [], adultPower: "",
+    complication: "", complicationPower: "", granted: [], equipment: [], image: "", token: "",
+});
+
+const matching = (options: Option[], allowed: string[]) => options.filter(option => allowed.includes(option.value));
+const excluding = (options: Option[], excluded: Iterable<string>) => {
+    const used = new Set(excluded);
+    return options.filter(option => !used.has(option.value));
+};
+const unique = (entries: string[]) => new Set(entries).size === entries.length;
+
+function raceGrants(race: CatalogEntry): string[] {
+    return (race.system.grants ?? []).flatMap((grant: { choices?: Array<{ uuid: string }> }) => (grant.choices ?? []).map(choice => choice.uuid));
+}
+
+function fileField(name: string, label: string, path: string): string {
+    return `<label>${label}<input type="text" name="${name}" value="${escapeHtml(path)}" placeholder="Caminho no Foundry ou URL HTTPS" autocomplete="off"></label><button type="button" data-builder-file="${name}">Selecionar arquivo</button>`;
+}
+
+function wireFilePicker(root: HTMLElement): void {
+    for (const button of root.querySelectorAll<HTMLButtonElement>("[data-builder-file]")) button.addEventListener("click", () => {
+        const input = root.querySelector<HTMLInputElement>(`[name="${button.dataset.builderFile}"]`);
+        const foundryApps = foundry.applications as unknown as { apps?: { FilePicker?: { implementation?: new (options: object) => { render(force: boolean): unknown } } } };
+        const Picker = foundryApps.apps?.FilePicker?.implementation;
+        if (Picker && input) new Picker({ type: "image", current: input.value, callback: (path: string) => { input.value = path; } }).render(true);
+    });
+}
+
+function validImage(path: string): boolean {
+    return !path || !/^[a-z][a-z\d+.-]*:/i.test(path) || /^https?:\/\//i.test(path);
+}
+
+function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: CreationSettings): Step[] {
+    const race = () => catalog.entries.get(draft.race)!;
+    const klass = () => catalog.entries.get(draft.initial)!;
+    const origin = () => catalog.origins.get(draft.origin)!;
+    const band = () => settings.variedAges && draft.age !== "" ? ageBand(Number(draft.age), race().name) : undefined;
+    const stats = () => Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, draft.traits[key] + (Number(race().system.atributos?.[key]) || 0) + Number(draft.racial.includes(key)) + (band()?.attributes?.[key] ?? 0)]));
+    const classPlan = () => classSkills(klass().system.pericias?.inatas ?? "", Number(klass().system.pericias?.numero ?? 0));
+    const classTrained = () => [...classPlan().fixed, ...draft.alternatives, ...draft.classSkills];
+    const guaranteedTrained = () => [...classTrained(), ...draft.extraSkills, ...draft.versatile];
+    const general = () => powerChoices(catalog, klass().name, 1, 1, new Set(), stats(), new Set(guaranteedTrained()), entry => entry.category === "geral");
+
+    return [
+        { show: back => step({ title: "Criar personagem · Ficha inicial", back,
+            content: `${select("race", "Raça", entryOptions(catalog.list(entry => entry.type === "race")), draft.race, { required: true, search: true })}
+                ${select("class", "Classe inicial", entryOptions(catalog.list(entry => entry.type === "classe")), draft.initial, { required: true, search: true })}
+                ${select("origin", "Origem", [...catalog.origins].sort(([, a], [, b]) => a.name.localeCompare(b.name, "pt-BR")).map(([id, entry]) => ({ value: id, label: entry.name, source: entry.source })), draft.origin, { required: true, search: true })}
+                ${select("deity", "Divindade", [...catalog.deities].sort(([, a], [, b]) => a.name.localeCompare(b.name, "pt-BR")).map(([id, entry]) => ({ value: id, label: entry.name, source: entry.source })), draft.deity, { search: true })}
+                ${numberField("base", "Nível-base", draft.base, 1, settings.maxBase)}`,
+            save(data) { Object.assign(draft, { race: value(data, "race"), initial: value(data, "class"), origin: value(data, "origin"), deity: value(data, "deity"), base: Number(value(data, "base")) }); },
+            validate() {
+                if (!race() || !klass() || !origin()) return "Escolha raça, classe e origem.";
+                if (!Number.isInteger(draft.base) || draft.base < 1 || draft.base > settings.maxBase) return `Escolha um nível-base de 1 a ${settings.maxBase}.`;
+            },
+        }) },
+        { show: back => step({ title: "Criar personagem · Identidade", back,
+            content: `<label>Nome do personagem<input name="name" type="text" maxlength="100" value="${escapeHtml(draft.name)}" autocomplete="off"></label>
+                ${numberField("age", "Idade em anos", draft.age, 0)}${settings.variedAges ? '<div role="status" data-age-preview></div>' : ""}`,
+            setup(root) {
+                const age = root.querySelector<HTMLInputElement>("[name=age]");
+                const output = root.querySelector<HTMLElement>("[data-age-preview]");
+                if (!age || !output) return;
+                const update = () => {
+                    const result = age.value ? ageBand(Number(age.value), race().name) : undefined;
+                    output.textContent = result ? `${result.name}${ageSummary(result) ? ` · ${ageSummary(result)}` : ""} · Nível inicial ${draft.base + result.levels}` : "Informe uma idade prevista para a raça.";
+                };
+                age.addEventListener("input", update);
+                update();
+            },
+            save(data) { draft.name = value(data, "name").trim(); draft.age = value(data, "age"); },
+            validate() {
+                if (!draft.name) return "Preencha o nome do personagem.";
+                if (draft.age && (!Number.isSafeInteger(Number(draft.age)) || Number(draft.age) < 0)) return "Informe a idade em anos completos.";
+                if (settings.variedAges && !band()) return "Informe uma idade prevista para a raça.";
+                if (draft.base + (band()?.levels ?? 0) > MAX_LEVEL) return "O nível final ultrapassa o limite de 20 do sistema. Ajuste a idade ou o nível-base.";
+            },
+        }) },
+        { show: back => {
+            const dynamic = Array.from(race().system.atributosDinamicos?.value ?? []) as string[];
+            const count = dynamic.length ? (normalize(race().name) === "humano" ? 3 : 1) : 0;
+            return step({ title: "Criar personagem · Atributos", back,
+                content: `<p>Distribua até 10 pontos. Os ajustes da raça e da idade serão incluídos na ficha.</p><div class="builder-grid">${attributes.map(option => select(option.value, option.label, attributeValues, String(draft.traits[option.value as Attribute]), { required: true })).join("")}</div>
+                    ${checklist(race().system.atributosDinamicos?.description || "Bônus racial de +1", "racial", matching(attributes, dynamic), draft.racial, count)}`,
+                save(data) {
+                    for (const key of ATTRIBUTE_KEYS) draft.traits[key] = value(data, key) ? Number(value(data, key)) : NaN;
+                    draft.racial = values(data, "racial");
+                },
+                validate() {
+                    const points = Object.values(draft.traits).map(score => ATTRIBUTE_COST.get(score));
+                    if (points.some(point => point === undefined) || points.reduce<number>((total, point) => total + (point ?? 0), 0) > 10) return "Escolha os seis atributos usando até 10 pontos.";
+                    if (draft.racial.length !== count) return `Escolha ${count} ${count === 1 ? "atributo para o bônus racial" : "atributos para os bônus raciais"}.`;
+                },
+            });
+        } },
+        { show: back => {
+            const plan = classPlan();
+            const innates = [...plan.fixed, ...plan.alternatives.flat()];
+            const choices = excluding(plan.choices.length ? matching(skills, plan.choices) : skills, plan.fixed);
+            const count = Math.max(0, plan.count - Number(band()?.name === "Adolescente" && origin().regional));
+            return step({ title: "Criar personagem · Perícias de classe", back,
+                content: `${plan.fixed.length ? `<p>Treinos da classe: ${escapeHtml(matching(skills, plan.fixed).map(skill => skill.label).join(", "))}</p>` : ""}
+                    ${plan.alternatives.map((group, i) => select(`alternative${i}`, `Treino da classe ${i + 1}`, matching(skills, group), draft.alternatives[i] ?? "", { required: true })).join("")}
+                    ${checklist("Perícias adicionais da classe", "trained", choices, draft.classSkills, Math.min(count, choices.length))}
+                    ${!innates.length && !count ? "<p>Esta classe não informa treinos iniciais estruturados no compêndio.</p>" : ""}`,
+                save(data) { draft.alternatives = plan.alternatives.map((_, i) => value(data, `alternative${i}`)); draft.classSkills = values(data, "trained"); },
+                validate() {
+                    if (draft.alternatives.some(key => !key) || draft.classSkills.length !== Math.min(count, choices.length) || !unique(classTrained())) return "Complete os treinos de classe sem repetir perícias.";
+                },
+            });
+        } },
+        { show: back => {
+            const versatile = raceGrants(race()).some(uuid => normalize(catalog.entries.get(uuid)?.name ?? "") === "versatil");
+            const extra = Math.max(0, stats().int);
+            if (!versatile && !extra) { draft.extraSkills = []; draft.versatile = []; draft.versatilePower = ""; return Promise.resolve("skip" as const); }
+            const choices = excluding(skills, classTrained());
+            return step({ title: "Criar personagem · Perícias adicionais", back,
+                content: `${checklist("Treinos por Inteligência", "int", choices, draft.extraSkills, extra)}
+                    ${versatile ? `${checklist("Versátil", "versatile", choices, draft.versatile, 2)}${select("versatilePower", "Poder geral no lugar de um treino de Versátil", entryOptions(general()), draft.versatilePower, { search: true })}` : ""}`,
+                save(data) { draft.extraSkills = values(data, "int"); draft.versatile = values(data, "versatile"); draft.versatilePower = value(data, "versatilePower"); },
+                validate() {
+                    if (draft.extraSkills.length !== extra || versatile && draft.versatile.length + Number(!!draft.versatilePower) !== 2 || !unique(guaranteedTrained())) return "Escolha os treinos indicados e complete Versátil sem repetir perícias.";
+                },
+            });
+        } },
+        { show: back => originStep(catalog, draft, settings, guaranteedTrained(), general(), band(), back) },
+        { show: back => deityStep(catalog, draft, klass(), back) },
+        { show: back => equipmentStep(catalog, draft, klass(), back) },
+    ];
+}
+
+function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationSettings, trained: string[], general: CatalogEntry[], band: ReturnType<typeof ageBand>, back: boolean) {
+    const origin = catalog.origins.get(draft.origin)!;
+    const custom = draft.origin === CUSTOM_ORIGIN;
+    const slots = band?.originLimit ?? (origin.regional ? 1 : 2);
+    const complicationCount = band?.name === "Adulto" ? Number(draft.adultChoice) : band?.complications ?? 0;
+    const ageOptions = catalog.list(entry => entry.uuid.startsWith("age:"));
+    const powers = custom ? general : origin.powers.map(id => catalog.entries.get(id)!).filter(Boolean);
+    if (normalize(origin.name) === "soldado") powers.push(...general.filter(entry => normalize(entry.subtype) === "combate"));
+    const originSkills = excluding(custom ? skills : matching(skills, origin.skills), trained);
+    const originChoices: Option[] = [...entryOptions(powers), ...originSkills.map(skill => ({ ...skill, value: `skill:${skill.value}`, label: `Treino em ${skill.label}` }))];
+    const slotsToChoose = origin.regional ? 0 : slots;
+    const standardComplications = catalog.list(entry => entry.category === "complicacao" && !entry.uuid.startsWith("age:") && (!entry.subtype || normalize(entry.subtype) === normalize(catalog.entries.get(draft.initial)?.name ?? "")));
+    return step({ title: "Criar personagem · Benefícios da origem", back,
+        content: `<p><strong>${escapeHtml(origin.name)}</strong>${origin.regional && slots ? ` · ${escapeHtml(origin.source)}` : ""}</p>
+            ${slotsToChoose ? Array.from({ length: slotsToChoose }, (_, i) => select(`origin${i}`, `Benefício ${i + 1}`, originChoices, draft.originBenefits[i] ?? "", { required: true, search: true })).join("") : slots ? "<p>O benefício regional consta no item de origem.</p>" : "<p>A faixa etária tem zero benefícios de origem.</p>"}
+            ${band?.name === "Adulto" ? `<label><input type="checkbox" name="adult"${draft.adultChoice ? " checked" : ""}> Escolher um poder geral com uma complicação de idade</label>` : ""}
+            ${band?.name === "Adulto" ? `<div data-adult>${select("adultPower", "Poder geral da idade", entryOptions(general), draft.adultPower, { search: true })}</div>` : ""}
+            <div data-age-choices>${checklist("Complicações de idade", "ageChoices", entryOptions(ageOptions), draft.ageComplications, band?.name === "Adulto" ? 1 : complicationCount)}</div>
+            ${settings.complications ? `${select("complication", "Complicação padrão (opcional)", entryOptions(standardComplications), draft.complication, { search: true })}${select("complicationPower", "Poder geral da complicação padrão", entryOptions(general), draft.complicationPower, { search: true })}` : ""}`,
+        setup(root) {
+            const adult = root.querySelector<HTMLInputElement>("[name=adult]");
+            if (adult) {
+                const sync = () => {
+                    for (const target of root.querySelectorAll<HTMLElement>("[data-adult], [data-age-choices]")) target.hidden = !adult.checked;
+                };
+                adult.addEventListener("change", sync);
+                sync();
+            }
+        },
+        save(data) {
+            draft.originBenefits = Array.from({ length: slotsToChoose }, (_, i) => value(data, `origin${i}`)).filter(Boolean);
+            draft.originPowers = origin.regional && slots ? [...origin.powers] : draft.originBenefits.filter(id => !id.startsWith("skill:"));
+            draft.adultChoice = data.has("adult");
+            draft.adultPower = draft.adultChoice ? value(data, "adultPower") : "";
+            draft.ageComplications = band?.name !== "Adulto" || draft.adultChoice ? values(data, "ageChoices") : [];
+            draft.complication = value(data, "complication");
+            draft.complicationPower = draft.complication ? value(data, "complicationPower") : "";
+        },
+        validate() {
+            if (draft.originBenefits.length !== slotsToChoose || !unique(draft.originBenefits)) return "Complete os benefícios da origem com opções distintas.";
+            if (custom && slots === 2 && !draft.originPowers.length) return "A origem Personalizada exige dois poderes ou um poder e uma perícia.";
+            if (normalize(origin.name) === "soldado" && draft.originPowers.filter(id => normalize(catalog.entries.get(id)?.subtype ?? "") === "combate").length > 1) return "Soldado concede até um poder de combate.";
+            if (draft.ageComplications.length !== (band?.name === "Adulto" ? Number(draft.adultChoice) : complicationCount)) return "Escolha as complicações de idade indicadas.";
+            if (draft.adultChoice && !draft.adultPower || draft.complication && !draft.complicationPower) return "Escolha o poder geral correspondente à complicação.";
+            const chosen = [...draft.originPowers, draft.versatilePower, draft.adultPower, draft.complicationPower].filter(Boolean);
+            if (!unique(chosen)) return "Escolha poderes distintos entre os benefícios.";
+        },
+    });
+}
+
+function deityStep(catalog: CharacterCatalog, draft: Draft, klass: CatalogEntry, back: boolean) {
+    const deity = catalog.deities.get(draft.deity);
+    if (!deity) { draft.granted = []; return Promise.resolve("skip" as const); }
+    const faithful = ["clerigo", "druida", "paladino", "frade"].includes(normalize(klass.name));
+    const count = Math.min(deity.powers.length, faithful && !deity.minor ? 2 : 1);
+    return step({ title: `Criar personagem · Devoção a ${deity.name}`, back,
+        content: `${deity.minor ? '<p>Deus menor · um poder concedido.</p>' : ""}${checklist("Poderes concedidos", "granted", entryOptions(deity.powers.map(id => catalog.entries.get(id)!).filter(Boolean)), draft.granted, count)}`,
+        save(data) { draft.granted = values(data, "granted"); }, validate() { if (draft.granted.length !== count) return "Complete a escolha dos poderes concedidos."; },
+    });
+}
+
+function equipmentStep(catalog: CharacterCatalog, draft: Draft, klass: CatalogEntry, back: boolean) {
+    const className = normalize(klass.name);
+    const weapons = catalog.list(entry => entry.type === "arma");
+    const simple = weapons.filter(entry => ["", "simples"].includes(entry.system.proficiencia ?? ""));
+    const martial = weapons.filter(entry => entry.system.proficiencia === "marcial");
+    const armor = catalog.list(entry => entry.type === "equipamento" && ["armadura", "armaduraLeve", "armaduraPesada", "lev", "pes", "leve", "pesada"].includes(entry.category));
+    const allowedArmor = armor.filter(entry => HEAVY_CLASSES.has(className) || !/pes/.test(entry.category + entry.system.proficiencia));
+    const slots = [simple.length ? { label: "Arma simples", entries: simple } : null,
+        MARTIAL_CLASSES.has(className) && martial.length ? { label: "Arma marcial", entries: martial } : null,
+        allowedArmor.length && !["arcanista", "lutador"].includes(className) ? { label: "Armadura", entries: allowedArmor } : null].filter((item): item is { label: string; entries: CatalogEntry[] } => Boolean(item));
+    return step({ title: "Criar personagem · Equipamento inicial", back,
+        content: slots.map((slot, i) => select(`gear${i}`, slot.label, entryOptions(slot.entries), draft.equipment[i] || slot.entries[0].uuid, { required: true, search: true })).join("") || "<p>O equipamento inicial pode ser incluído na ficha.</p>",
+        save(data) { draft.equipment = slots.map((_, i) => value(data, `gear${i}`)); },
+        validate() { if (draft.equipment.some(id => !id)) return "Escolha um item em cada categoria de equipamento."; },
+    });
+}
+
+function ageEffect(band: ReturnType<typeof ageBand>): Record<string, unknown>[] {
+    if (!band) return [];
+    const changes: Array<{ key: string; mode: number; value: string }> = [];
+    if (band.defense) changes.push({ key: "system.attributes.defesa.bonus", mode: 2, value: String(band.defense) });
+    if (band.resistance) changes.push({ key: "system.modificadores.pericias.resistencia", mode: 2, value: String(band.resistance) });
+    if (band.mana) changes.push({ key: "system.attributes.pm.bonus.total", mode: 2, value: String(band.mana) });
+    return changes.length ? [{ name: `Idades Variadas · ${band.name}`, changes, transfer: false }] : [];
+}
+
+export async function openCharacterCreator(): Promise<void> {
+    if (!canCreateCharacter()) { ui.notifications.warn("A criação de atores precisa estar permitida para seu usuário no Foundry."); return; }
+    const settings = creationSettings();
+    const catalog = new CharacterCatalog();
+    ui.notifications.info("Carregando o catálogo do criador de personagens…");
+    await catalog.load();
+    const draft = initialDraft();
+    if (!await walk(initialSteps(catalog, draft, settings))) return;
+    const race = catalog.entries.get(draft.race)!;
+    const band = settings.variedAges ? ageBand(Number(draft.age), race.name) : undefined;
+    const final = draft.base + (band?.levels ?? 0);
+    const initial = catalog.entries.get(draft.initial)!;
+    const racials = raceGrants(race);
+    const plans = new Map<string, number>([[draft.initial, 1]]);
+    const ids = new Set([...racials, ...draft.originPowers, draft.versatilePower, ...draft.ageComplications, draft.adultPower, draft.complication, draft.complicationPower, ...draft.granted, ...classAbilities(catalog, initial.name, 1)].filter(Boolean));
+    const attrs = Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, draft.traits[key] + (Number(race.system.atributos?.[key]) || 0) + Number(draft.racial.includes(key)) + (band?.attributes?.[key] ?? 0)]));
+    const increases: Record<string, number> = {};
+    const classPlan = classSkills(initial.system.pericias?.inatas ?? "", Number(initial.system.pericias?.numero ?? 0));
+    const trained = new Set([...classPlan.fixed, ...draft.classSkills, ...draft.alternatives, ...draft.extraSkills, ...draft.versatile, ...draft.originBenefits.filter(id => id.startsWith("skill:")).map(id => id.slice(6))]);
+    if (draft.originPowers.includes("atlas:desertor")) trained.add("guer");
+    const learn = (choice: LevelChoice) => {
+        for (const id of [choice.power, choice.path, ...choice.spells]) if (id) ids.add(id);
+        if (normalize(catalog.entries.get(choice.power)?.name ?? "") === "aumento de atributo" && choice.attribute) {
+            attrs[choice.attribute]++;
+            increases[choice.attribute] = (increases[choice.attribute] ?? 0) + 1;
+        }
+    };
+    const choices = (classCounts: ReadonlyMap<string, number>, level: number, options: Option[]) => chooseLevel({ catalog,
+        classes: options, classCounts, level, known: new Set([...ids].map(id => normalize(catalog.entries.get(id)?.name ?? ""))), attrs, trained,
+        title: `Criar personagem · Nível ${level} de ${final}`, lockPhysical: band?.lockPhysical,
+    });
+    if (spellAllowance(initial.name, 1) || normalize(initial.name) === "arcanista") {
+        const first = await choices(new Map(), 1, entryOptions([initial]));
+        if (!first) return;
+        learn(first);
+    }
+    const classes = entryOptions(catalog.list(entry => entry.type === "classe"));
+    for (let level = 2; level <= final; level++) {
+        const choice = await choices(plans, level, classes);
+        if (!choice) return;
+        const classLevel = (plans.get(choice.classId) ?? 0) + 1;
+        plans.set(choice.classId, classLevel);
+        for (const ability of classAbilities(catalog, catalog.entries.get(choice.classId)!.name, classLevel)) ids.add(ability);
+        learn(choice);
+    }
+    const finished = await walk([
+        { show: back => step({ title: "Criar personagem · Aparência", back,
+            content: `${fileField("portrait", "Retrato (opcional)", draft.image)}${fileField("token", "Token (opcional)", draft.token)}`, setup: wireFilePicker,
+            save(data) { draft.image = value(data, "portrait").trim(); draft.token = value(data, "token").trim(); },
+            validate() { if (!validImage(draft.image) || !validImage(draft.token)) return "Use um caminho de arquivo do Foundry ou uma URL HTTPS."; },
+        }) },
+        { show: back => step({ title: "Criar personagem · Revisão", back, confirm: "Criar ficha",
+            content: `<h2>${escapeHtml(draft.name)} · nível ${final}</h2><p>${escapeHtml(race.name)} · ${escapeHtml(catalog.origins.get(draft.origin)!.name)}${band ? ` · ${escapeHtml(band.name)}` : ""}</p>
+                <p>${escapeHtml([...plans].map(([id, count]) => `${catalog.entries.get(id)!.name} ${count}`).join(" · "))}</p>
+                <p>${escapeHtml([...trained].map(key => skills.find(skill => skill.value === key)?.label ?? key).join(", "))}</p>
+                <p>${escapeHtml([...ids].map(id => catalog.entries.get(id)?.name).filter(Boolean).join(" · "))}</p>`,
+        }) },
+    ]);
+    if (!finished) return;
+    if (!canCreateCharacter() || JSON.stringify(creationSettings()) !== JSON.stringify(settings)) throw new Error("As permissões ou regras mudaram durante a criação. Revise suas escolhas com a configuração atual.");
+    await persistCharacter(catalog, draft, plans, [...ids], trained, increases, band);
+}
+
+async function persistCharacter(catalog: CharacterCatalog, draft: Draft, plans: Map<string, number>, ids: string[], trained: Set<string>, increases: Record<string, number>, band: ReturnType<typeof ageBand>): Promise<void> {
+    const race = catalog.entries.get(draft.race)!;
+    const initial = catalog.entries.get(draft.initial)!;
+    const origin = catalog.origins.get(draft.origin)!;
+    const deity = catalog.deities.get(draft.deity);
+    const raceItem = await catalog.item(draft.race);
+    const raceIds = new Map(raceGrants(race).map(id => [id, randomID()]));
+    raceItem._id = randomID();
+    raceItem.flags = { ...raceItem.flags, tormenta20: { ...raceItem.flags?.tormenta20, grantedItems: [...raceIds.values()] } };
+    const classes = await Promise.all([...plans].map(async ([id, count]) => {
+        const item = await catalog.item(id);
+        item._id = randomID();
+        Object.assign(item.system, { niveis: count, inicial: id === draft.initial });
+        return item;
+    }));
+    const equipment = new Set(draft.equipment.filter(Boolean));
+    if (ids.includes("atlas:desertor")) {
+        for (const name of ["Brunea", "Escudo Pesado", "Espada Bastarda", "Ração de Viagem"]) {
+            const entry = catalog.list(item => normalize(item.name) === normalize(name) && item.type !== "poder")[0];
+            if (entry) equipment.add(entry.uuid);
+        }
+    }
+    const grants = await Promise.all([...new Set([...ids, ...equipment])].map(async id => {
+        const item = await catalog.item(id);
+        item._id = raceIds.get(id) ?? randomID();
+        if (ids.includes("atlas:desertor") && normalize(item.name) === "racao de viagem") item.system.quantidade = 10;
+        return item;
+    }));
+    const deityItem: ItemSource | undefined = deity?.record ? await catalog.item(deity.record) : deity ? {
+        name: deity.name, type: "poder", system: { tipo: "geral", subtipo: "Divindade", source: deity.source },
+        flags: { [MODULE_ID]: { divindade: { nome: deity.name, poderes: deity.powers.map(id => catalog.entries.get(id)?.name).filter(Boolean), automacao: null }, minorDeity: true } },
+    } : undefined;
+    const className = normalize(initial.name);
+    const baseMoney = draft.base === 1 ? (await new Roll("4d6").evaluate()).total ?? 0 : initialMoney[draft.base];
+    const baseSize = Array.from(raceItem.system.tamanho ?? [])[0] as string | undefined;
+    const sizes = ["min", "peq", "med", "gra", "eno", "col"];
+    const size = sizes[Math.max(0, sizes.indexOf(baseSize ?? "med") - Number(!!band?.smaller))] ?? "med";
+    const actorSource: Record<string, unknown> = { name: draft.name, type: "character", ...(draft.image ? { img: draft.image } : {}),
+        ...(draft.token ? { prototypeToken: { texture: { src: draft.token }, actorLink: true } } : { prototypeToken: { actorLink: true } }),
+        flags: { [MODULE_ID]: { characterCreation: { age: draft.age === "" ? null : Number(draft.age), ageBand: band?.name ?? null, baseLevel: draft.base, origin: draft.origin, ageChoices: draft.ageComplications } } },
+        system: { detalhes: { raca: race.name, origem: origin.name, divindade: deity?.name ?? "" }, dinheiro: { to: baseMoney },
+            atributos: Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, { base: draft.traits[key] + (band?.attributes?.[key] ?? 0) + (increases[key] ?? 0), racial: Number(race.system.atributos?.[key] ?? 0) + Number(draft.racial.includes(key)) }])),
+            tracos: { tamanho: size, profArmas: { value: MARTIAL_CLASSES.has(className) ? ["simples", "marcial"] : ["simples"] },
+                profArmaduras: { value: HEAVY_CLASSES.has(className) ? ["lev", "pes", "esc"] : ["arcanista", "lutador"].includes(className) ? [] : ["lev"] } },
+        }, items: [raceItem, ...classes], effects: ageEffect(band),
+    };
+    const actor = await actorClass().create(actorSource);
+    if (!actor) throw new Error("O Foundry não criou a ficha.");
+    try {
+        // Create the native skill map first. Sending a partial `pericias` map
+        // when creating the Actor would replace the default untrained skills.
+        if (trained.size) await actor.update(Object.fromEntries([...trained].map(key => [`system.pericias.${key}.treinado`, true])));
+        await embedCharacterItems(actor, grants);
+        if (deityItem) await actor.createEmbeddedDocuments("Item", [{ ...deityItem }], { t20BuilderDeity: true });
+        actor.reset();
+        const current = actor.system?.attributes;
+        await actor.update({ "system.attributes.pv.value": current?.pv?.max ?? 0, "system.attributes.pm.value": current?.pm?.max ?? 0,
+            "system.attributes.nivel.xp.value": actor.getLevelExp?.(Math.max(0, actor.nivel - 1)) ?? 0,
+            [`flags.${MODULE_ID}.characterCreation.ready`]: true });
+    } catch (error) {
+        try { await actor.delete(); } catch (cleanup) { warn("Criador: ficha incompleta precisa de revisão", actor.id, cleanup); }
+        throw error;
+    }
+    actor.sheet?.render(true);
+}

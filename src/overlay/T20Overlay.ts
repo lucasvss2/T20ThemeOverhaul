@@ -214,6 +214,10 @@ class T20OverlaySingleton {
         this.mount(buildHtml(meta, roll, outcome, opts), DISMISS_DELAY_MS);
     }
 
+    showLevelUp(): void {
+        this.mount('<div class="t20-card" role="status"><div class="t20-total is-success t20-level-title">Level UP!!!</div></div>', 1850);
+    }
+
     /**
      * Renderiza um grid (até 4 por linha) com várias rolagens — usado pra
      * "Rolar para Todos" / "Rolar para PNJs" de iniciativa, mostrando cada

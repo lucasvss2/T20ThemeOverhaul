@@ -1,0 +1,129 @@
+import CSS from "./dialog.css?inline";
+
+export interface Option { value: string; label: string; source?: string }
+
+export function escapeHtml(value: unknown): string {
+    const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+    return String(value ?? "").replace(/[&<>"']/g, character => entities[character]);
+}
+
+export function select(name: string, label: string, options: Option[], selected: string, opts: { required?: boolean; search?: boolean } = {}): string {
+    const id = `t20-build-${name}`;
+    const search = opts.search ? `<label class="builder-search">Buscar ${escapeHtml(label.toLowerCase())}<span><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" data-search="${id}" autocomplete="off" placeholder="Nome ou fonte"></span></label>` : "";
+    const choices = options.map(option => `<option value="${escapeHtml(option.value)}"${selected === option.value ? " selected" : ""}>${escapeHtml(option.label + (option.source ? ` · ${option.source}` : ""))}</option>`).join("");
+    return `${search}<label>${escapeHtml(label)}<select id="${id}" name="${escapeHtml(name)}"${opts.required ? " required" : ""}><option value="">${opts.required ? "Selecione" : "Nenhum"}</option>${choices}</select></label>`;
+}
+
+export function numberField(name: string, label: string, value: number | string, min: number, max?: number): string {
+    return `<label>${escapeHtml(label)}<input type="number" name="${escapeHtml(name)}" min="${min}" ${max == null ? "" : `max="${max}"`} step="1" value="${escapeHtml(value)}"></label>`;
+}
+
+export function checkboxes(name: string, options: Option[], checked: string[], max: number): string {
+    return `<div class="builder-options" data-check-limit="${max}">${options.map(option => `<label><input type="checkbox" name="${escapeHtml(name)}" value="${escapeHtml(option.value)}"${checked.includes(option.value) ? " checked" : ""}>${escapeHtml(option.label)}</label>`).join("")}</div>`;
+}
+
+function wireControls(root: HTMLElement): void {
+    for (const search of root.querySelectorAll<HTMLInputElement>("[data-search]")) {
+        const result = root.querySelector<HTMLSelectElement>(`#${search.dataset.search}`);
+        search.addEventListener("input", () => {
+            if (!result) return;
+            const normalize = (str: string) => str.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+            const term = normalize(search.value.trim());
+            for (const option of result.options) option.hidden = !!option.value && !option.selected && !normalize(option.text).includes(term);
+        });
+    }
+    for (const group of root.querySelectorAll<HTMLElement>("[data-check-limit]")) {
+        const update = () => {
+            const boxes = [...group.querySelectorAll<HTMLInputElement>("input")];
+            const reached = boxes.filter(box => box.checked).length >= Number(group.dataset.checkLimit);
+            for (const box of boxes) box.disabled = reached && !box.checked;
+        };
+        group.addEventListener("change", update);
+        update();
+    }
+}
+
+export function ensureBuilderStyles(): void {
+    if (document.getElementById("t20-character-builder-styles")) return;
+    const css = document.createElement("style");
+    css.id = "t20-character-builder-styles";
+    css.textContent = CSS;
+    document.head.append(css);
+}
+
+export interface StepOptions {
+    title: string;
+    content: string;
+    confirm?: string;
+    back?: boolean;
+    close?: string;
+    setup?: (root: HTMLElement) => void;
+    save?: (data: FormData) => void;
+    validate?: (data: FormData) => string | undefined;
+}
+
+export async function step(options: StepOptions): Promise<"next" | "back" | "closed"> {
+    ensureBuilderStyles();
+    return new Promise((resolve, reject) => {
+        let action: "next" | "back" | "closed" = "closed";
+        // One form is owned by the Foundry dialog. Inline buttons let validation
+        // keep the window and all inputs open until the step is complete.
+        const { DialogV2 } = foundry.applications.api;
+        void DialogV2.wait({
+            classes: ["t20-character-builder"],
+            window: { title: options.title, resizable: true },
+            position: { width: Math.min(window.innerWidth - 20, 660) },
+            content: `<section class="builder-body">${options.content}<p class="builder-error" role="alert" hidden></p>
+                <nav class="builder-actions" aria-label="Ações da etapa">
+                    ${options.back ? '<button type="button" data-builder-action="back">Voltar</button>' : ""}
+                    <button type="button" data-builder-action="closed">${escapeHtml(options.close ?? "Cancelar")}</button>
+                    <button type="button" class="builder-primary" data-builder-action="next">${escapeHtml(options.confirm ?? "Próximo")}</button>
+                </nav></section>`,
+            buttons: [{ action: "close", label: "Fechar", type: "button" }],
+            rejectClose: false,
+            close: () => resolve(action),
+            render: (_event, app) => {
+                const root = app.element;
+                const form = root.querySelector("form");
+                if (!form) {
+                    reject(new Error("A janela do Foundry não disponibilizou um formulário."));
+                    void app.close();
+                    return;
+                }
+                wireControls(root);
+                options.setup?.(root);
+                function advance(target: "next" | "back" | "closed"): void {
+                    const data = new FormData(form!);
+                    options.save?.(data);
+                    const message = target === "next" ? options.validate?.(data) : undefined;
+                    if (message) {
+                        const error = root.querySelector<HTMLElement>(".builder-error")!;
+                        error.textContent = message;
+                        error.hidden = false;
+                        return;
+                    }
+                    action = target;
+                    void app.close();
+                }
+                root.querySelector(".builder-actions")?.addEventListener("click", event => {
+                    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-builder-action]");
+                    if (button) advance(button.dataset.builderAction as typeof action);
+                });
+                form.addEventListener("submit", event => { event.preventDefault(); event.stopImmediatePropagation(); advance("next"); }, { capture: true });
+            },
+        }).then(() => resolve(action), reject);
+    });
+}
+
+export interface Step { show(back: boolean): Promise<"next" | "back" | "closed" | "skip"> }
+
+export async function walk(steps: Step[]): Promise<boolean> {
+    let direction = 1;
+    for (let index = 0; index >= 0 && index < steps.length;) {
+        const action = await steps[index].show(index > 0);
+        if (action === "closed") return false;
+        if (action !== "skip") direction = action === "back" ? -1 : 1;
+        index += direction;
+    }
+    return true;
+}

@@ -467,6 +467,7 @@ export function setupDivindades(): void {
     Hooks.on("createItem", (...args: unknown[]) => {
         try {
             const item = args[0] as ItemLike & { parent?: ActorLike | null };
+            if ((args[1] as { t20BuilderDeity?: boolean } | undefined)?.t20BuilderDeity) return;
             const userId = args[2] as string;
             if (userId !== game.user?.id) return;
             const actor = item.parent;

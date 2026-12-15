@@ -1,0 +1,275 @@
+import { MODULE_ID } from "@/constants";
+import { T20Overlay } from "@/overlay/T20Overlay";
+import { warn } from "@/utils/logging";
+import { CharacterCatalog } from "./catalog";
+import { classAbilities, chooseLevel, entryOptions, values, type LevelChoice } from "./choices";
+import { checkboxes, ensureBuilderStyles, step } from "./dialog";
+import { ageBand, MAX_LEVEL, normalize, resourceAfterAdvance } from "./rules";
+import { embedCharacterItems, type CharacterActor } from "./create";
+
+export const PROGRESSION_SETTING = "characterLevelRequests";
+export const LEVEL_UP_SOUND = "characterLevelUpSound";
+export const DEFAULT_LEVEL_UP_SOUND = "sounds/t20-overhaul/FF-victory-fanfare.wav";
+interface Request {
+    id: string;
+    actorId: string;
+    userId: string;
+    level: number;
+    classes: string;
+    notice: string;
+}
+type Requests = Record<string, Request>;
+const drafts = new Map<string, LevelChoice>();
+const open = new Set<string>();
+const seen = new Set<string>();
+const autos = new Map<string, HTMLElement>();
+let showing = false;
+let scanning = false;
+
+function stored(): Requests {
+    return (game.settings.get(MODULE_ID, PROGRESSION_SETTING) ?? {}) as Requests;
+}
+
+const classItems = (actor: CharacterActor) => (actor.items?.contents ?? []).filter(item => item.type === "classe");
+const signature = (actor: CharacterActor) => classItems(actor).map(item => `${item.id}:${item.system.niveis}`).sort().join("/");
+const actorAt = (id: string) => game.actors?.get(id) as CharacterActor | undefined;
+const requests = () => Object.values(stored()).filter(request => request && typeof request.id === "string");
+
+function valid(actor: CharacterActor, request: Request): boolean {
+    return actor.type === "character" && actor.nivel === request.level && request.level < MAX_LEVEL
+        && signature(actor) === request.classes && actor.flags?.[MODULE_ID]?.lastCharacterAdvance !== request.id;
+}
+
+function accessible(actor: CharacterActor, request: Request): boolean {
+    const user = game.user;
+    return Boolean(user && user.id === request.userId && actor.testUserPermission(user, "OWNER") && valid(actor, request));
+}
+
+function playLevelUpSound(): void {
+    const src = String(game.settings.get(MODULE_ID, LEVEL_UP_SOUND) ?? "");
+    if (!src) return;
+    const audio = (game as unknown as { audio?: { interface: unknown; play(path: string, options: { volume: number; loop: boolean; context: unknown }): Promise<unknown> } }).audio;
+    if (audio) void audio.play(src, { volume: .5, loop: false, context: audio.interface }).catch(error => warn("Level UP: áudio indisponível", error));
+}
+
+interface Player extends FoundryUser { character?: { id: string } | string | null }
+
+function owner(actor: CharacterActor): Player | undefined {
+    const players = (game.users?.contents ?? []) as Player[];
+    const eligible = players.filter(player => !player.isGM && actor.testUserPermission(player, "OWNER"));
+    return eligible.find(player => (typeof player.character === "string" ? player.character : player.character?.id) === actor.id)
+        ?? eligible.find(player => actor.ownership[player.id] === 3 && player.active)
+        ?? eligible.find(player => actor.ownership[player.id] === 3)
+        ?? eligible.find(player => player.active)
+        ?? eligible[0];
+}
+
+export async function notifyLevelUp(): Promise<void> {
+    if (!game.user?.isGM) return;
+    const eligible = (game.actors?.contents ?? []).filter(item => item.type === "character" && Number((item as CharacterActor).nivel) >= 1 && Number((item as CharacterActor).nivel) < MAX_LEVEL) as CharacterActor[];
+    const candidates = eligible.map(actor => ({ actor, player: owner(actor) })).filter(entry => entry.player);
+    if (!candidates.length) { ui.notifications.warn("Nenhum personagem com jogador responsável pode subir de nível."); return; }
+    const selections: string[] = [];
+    const action = await step({ title: "Level UP!!!", confirm: "Avisar jogadores",
+        content: `<p>Escolha os personagens que vão subir um nível.</p>${checkboxes("characters", candidates.map(({actor, player}) => ({ value: actor.id, label: `${actor.name} · nível ${actor.nivel} · ${player!.name}` })), [], candidates.length)}`,
+        save(data) { selections.splice(0, selections.length, ...values(data, "characters")); },
+        validate() { if (!selections.length) return "Selecione pelo menos um personagem."; },
+    });
+    if (action !== "next" || !game.user?.isGM) return;
+    const all = Object.fromEntries(requests().filter(request => {
+        const actor = actorAt(request.actorId);
+        return actor && valid(actor, request);
+    }).map(request => [request.actorId, request]));
+    for (const id of selections) {
+        const actor = actorAt(id);
+        const player = actor && owner(actor);
+        if (!actor || !player || actor.nivel >= MAX_LEVEL) continue;
+        const current = all[id];
+        all[id] = { id: current?.userId === player.id ? current.id : randomID(), actorId: id,
+            userId: player.id, level: actor.nivel, classes: signature(actor), notice: randomID(),
+        };
+    }
+    await game.settings.set(MODULE_ID, PROGRESSION_SETTING, all);
+    ui.notifications.info("Aviso de subida de nível registrado.");
+}
+
+function ownedSource(item: FoundryItem): string {
+    const native = item as FoundryItem & { _stats?: { compendiumSource?: string } };
+    return (item.flags?.[MODULE_ID]?.characterSource as string | undefined) ?? native._stats?.compendiumSource ?? "";
+}
+
+function itemId(seed: string, number: number): string {
+    // Deterministic IDs keep the same planned grants on a retry.
+    return `${seed.slice(0, 12)}${number.toString(36).padStart(4, "0")}`;
+}
+
+async function applyAdvance(actor: CharacterActor, request: Request, catalog: CharacterCatalog, choice: LevelChoice, owned: Map<string, FoundryItem>): Promise<void> {
+    const current = stored()[actor.id];
+    if (!current || current.id !== request.id || !accessible(actor, current)) throw new Error("A ficha mudou desde o aviso. Peça ao mestre um novo Level UP!!!.");
+    const selected = catalog.entries.get(choice.classId);
+    const existing = owned.get(choice.classId);
+    if (!selected && !existing) throw new Error("A classe escolhida não está mais no catálogo.");
+    const className = selected?.name ?? existing!.name;
+    const classLevel = Number(existing?.system.niveis ?? 0) + 1;
+    const attr = normalize(catalog.entries.get(choice.power)?.name ?? "") === "aumento de atributo" ? choice.attribute : "";
+    const ids = [...new Set([...classAbilities(catalog, className, classLevel), choice.power, choice.path, ...choice.spells].filter(Boolean))];
+    const native = actor.system?.attributes;
+    const pv = { current: Number(native?.pv?.value ?? 0), max: Number(native?.pv?.max ?? 0) };
+    const pm = { current: Number(native?.pm?.value ?? 0), max: Number(native?.pm?.max ?? 0) };
+    const originalAttribute = Number((actor.system?.atributos?.[attr] as { base?: number } | undefined)?.base ?? 0);
+    const added = await Promise.all(ids.map(async (id, i) => ({ ...await catalog.item(id), _id: itemId(request.id, i + 1) })));
+    if (!existing) {
+        const source = await catalog.item(choice.classId);
+        added.push({ ...source, _id: itemId(request.id, 0), system: { ...source.system, niveis: 1, inicial: false } });
+    }
+    if (!accessible(actor, current) || stored()[actor.id]?.id !== request.id) throw new Error("A subida precisou ser atualizada. Abra a ficha novamente.");
+    const created = added.filter(item => !actor.items?.get(item._id));
+    let advancedExisting = false;
+    let increasedAttribute = false;
+    try {
+        await embedCharacterItems(actor, created);
+        if (existing) {
+            await actor.updateEmbeddedDocuments("Item", [{ _id: existing.id, "system.niveis": classLevel }]);
+            advancedExisting = true;
+        }
+        if (actor.nivel !== current.level + 1) throw new Error("O novo nível da ficha divergiu do plano de progressão.");
+        if (attr) {
+            await actor.update({ [`system.atributos.${attr}.base`]: originalAttribute + 1 });
+            increasedAttribute = true;
+        }
+        actor.reset();
+        await actor.update({
+            "system.attributes.pv.value": resourceAfterAdvance(pv.current, pv.max, Number(actor.system?.attributes?.pv?.max ?? pv.max)),
+            "system.attributes.pm.value": resourceAfterAdvance(pm.current, pm.max, Number(actor.system?.attributes?.pm?.max ?? pm.max)),
+            [`flags.${MODULE_ID}.lastCharacterAdvance`]: request.id,
+        });
+    } catch (error) {
+        try {
+            if (advancedExisting && existing) await actor.updateEmbeddedDocuments("Item", [{ _id: existing.id, "system.niveis": classLevel - 1 }]);
+            const createdIds = created.filter(item => actor.items?.get(item._id)).map(item => item._id);
+            if (createdIds.length) await actor.deleteEmbeddedDocuments("Item", createdIds);
+            await actor.update({ "system.attributes.pv.value": pv.current, "system.attributes.pm.value": pm.current, ...(increasedAttribute ? { [`system.atributos.${attr}.base`]: originalAttribute } : {}) });
+        } catch (cleanup) { warn("Level UP: não foi possível restaurar a ficha após falha", actor.id, cleanup); }
+        throw error;
+    }
+    refreshSheets();
+    ui.notifications.info(`${actor.name} subiu para o nível ${actor.nivel}.`);
+}
+
+async function openProgression(actor: CharacterActor, request: Request, announce: boolean): Promise<void> {
+    if (open.has(actor.id) || !accessible(actor, request)) return;
+    open.add(actor.id);
+    refreshSheets();
+    try {
+        const catalog = new CharacterCatalog();
+        const loading = catalog.load();
+        if (announce) {
+            T20Overlay.showLevelUp();
+            playLevelUpSound();
+        }
+        await loading;
+        const owned = new Map<string, FoundryItem>();
+        const counts = new Map<string, number>();
+        for (const item of classItems(actor)) {
+            const origin = ownedSource(item);
+            const matches = catalog.list(entry => entry.type === "classe" && normalize(entry.name) === normalize(item.name));
+            const key = catalog.entries.has(origin) ? origin : matches.length === 1 ? matches[0].uuid : `owned:${item.id}`;
+            owned.set(key, item);
+            counts.set(key, Number(item.system.niveis ?? 0));
+        }
+        const available = entryOptions(catalog.list(entry => entry.type === "classe"));
+        for (const [key, item] of owned) {
+            const option = available.find(entry => entry.value === key);
+            if (option) option.label = `${item.name} · classe atual (${counts.get(key)})`;
+            else {
+                available.unshift({ value: key, label: `${item.name} · classe atual (${counts.get(key)})` });
+                catalog.entries.set(key, { uuid: key, name: item.name, type: "classe", source: "Ficha", category: "", subtype: "", system: item.system });
+            }
+        }
+        const draft = drafts.get(request.id) ?? { classId: "", power: "", path: "", spells: [], attribute: "" };
+        drafts.set(request.id, draft);
+        const metadata = actor.flags?.[MODULE_ID]?.characterCreation as { age?: number | null; ageBand?: string | null } | undefined;
+        const details = actor.system?.detalhes as { raca?: string } | undefined;
+        const band = metadata?.ageBand && metadata.age != null ? ageBand(metadata.age, details?.raca ?? "") : undefined;
+        const known = new Set((actor.items?.contents ?? []).map(item => normalize(item.name)));
+        const choice = await chooseLevel({ catalog, classes: available, classCounts: counts, level: request.level + 1,
+            known, attrs: Object.fromEntries(Object.entries(actor.system?.atributos ?? {}).map(([key, data]) => [key, Number(data.value ?? 0)])),
+            trained: new Set(Object.entries(actor.system?.pericias ?? {}).filter(([, skill]) => (skill as { treinado?: boolean }).treinado).map(([key]) => key)),
+            title: `${actor.name} · Nível ${request.level + 1}`, close: "Fazer mais tarde", draft, lockPhysical: band?.lockPhysical,
+        });
+        if (!choice) return;
+        const apply = () => applyAdvance(actor, request, catalog, choice, owned);
+        if (navigator.locks) await navigator.locks.request(`${MODULE_ID}:${actor.uuid}:${request.id}`, apply);
+        else await apply();
+        drafts.delete(request.id);
+    } catch (error) {
+        warn("Level UP: a progressão não foi concluída", error);
+        ui.notifications.error(error instanceof Error ? error.message : "Não foi possível concluir a subida de nível.");
+    } finally {
+        open.delete(actor.id);
+        refreshSheets();
+    }
+}
+
+function mountMarker(actor: CharacterActor, root: HTMLElement): void {
+    const anchor = root.querySelector<HTMLElement>(".sheet-header .charlevel [data-action=resources], .charlevel [data-action=resources]");
+    if (!anchor) return;
+    const request = stored()[actor.id];
+    const marker = root.querySelector<HTMLButtonElement>(".t20-sheet-level-pending");
+    if (!request || !accessible(actor, request) || open.has(actor.id)) { marker?.remove(); return; }
+    if (marker) return;
+    ensureBuilderStyles();
+    const button = document.createElement("button");
+    button.className = "t20-sheet-level-pending";
+    button.type = "button";
+    button.textContent = "+";
+    button.title = "Retomar subida de nível";
+    button.setAttribute("aria-label", button.title);
+    button.addEventListener("click", event => {
+        event.preventDefault();
+        event.stopPropagation();
+        const next = stored()[actor.id];
+        if (next) void openProgression(actor, next, false);
+    });
+    anchor.before(button);
+}
+
+function refreshSheets(): void {
+    for (const [id, node] of autos) {
+        if (!node.isConnected) { autos.delete(id); continue; }
+        const actor = actorAt(id);
+        if (actor) mountMarker(actor, node);
+    }
+}
+
+function scan(): void {
+    refreshSheets();
+    if (scanning || !game.user) return;
+    scanning = true;
+    void (async () => {
+        try {
+            for (const request of requests()) {
+                const actor = actorAt(request.actorId);
+                if (!actor || !accessible(actor, request) || seen.has(request.notice)) continue;
+                seen.add(request.notice);
+                if (showing) continue;
+                showing = true;
+                try { await openProgression(actor, request, true); } finally { showing = false; }
+            }
+        } finally { scanning = false; }
+    })();
+}
+
+export function setupProgression(): void {
+    game.settings.register(MODULE_ID, PROGRESSION_SETTING, { scope: "world", config: false, type: Object, default: {}, onChange: scan });
+    for (const hook of ["renderActorSheet", "renderActorSheetT20CharacterTabbed"]) Hooks.on(hook, (app, html) => {
+        const sheet = app as { actor?: CharacterActor; document?: CharacterActor };
+        const actor = sheet.actor ?? sheet.document;
+        const root = html instanceof HTMLElement ? html : (html as JQuery | undefined)?.[0];
+        if (!actor || actor.type !== "character" || !(root instanceof HTMLElement)) return;
+        autos.set(actor.id, root);
+        mountMarker(actor, root);
+    });
+    Hooks.on("updateActor", refreshSheets);
+    Hooks.once("ready", () => { for (const request of requests()) seen.add(request.notice); refreshSheets(); });
+}
