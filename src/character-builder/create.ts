@@ -9,7 +9,8 @@ import { ageBand, ageSummary, ATTRIBUTE_KEYS, ATTRIBUTES, classSkills, HEAVY_CLA
 import { checklist, classAbilities, chooseLevel, entryOptions, powerChoices, value, values, type LevelChoice } from "./choices";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
 import { raceGrants, racialAttributeChoiceCount } from "./race-options";
-import { chooseAttributes, initialAttributeSelection } from "./attribute-step";
+import { chooseAttributes, initialAttributeSelection, type AttributeMethod } from "./attribute-step";
+import { finishCreationWithRoll } from "./attribute-rolls";
 import { escapeHtml, numberField, select, step, walk, type Option, type Step } from "./dialog";
 import { CHARACTER_SCHOOLS_FLAG, MAGIMARCIAL_SCHOOLS_FLAG } from "./spell-schools";
 import { allowsMinorDevotee, CETTE_OBLIGATIONS, isDivineClass } from "@/divindades/minor-catalog";
@@ -18,8 +19,8 @@ import { applyAspirante, ASPIRANTE_ATTRIBUTE_FLAG, buildAspiranteAE, isAspirante
 import { COMPLICATION_POWER_FLAG, qualifiesForClassComplicationPower } from "./complications";
 
 export const CREATION_SETTING = "characterCreation";
-export interface CreationSettings { maxBase: number; variedAges: boolean; complications: boolean }
-export const CREATION_DEFAULTS: CreationSettings = { maxBase: 1, variedAges: false, complications: false };
+export interface CreationSettings { maxBase: number; variedAges: boolean; complications: boolean; attributeMethod: AttributeMethod }
+export const CREATION_DEFAULTS: CreationSettings = { maxBase: 1, variedAges: false, complications: false, attributeMethod: "points" };
 const skills: Option[] = [...T20_SKILLS, { key: "ofic", label: "Ofício" }].map(skill => ({ value: skill.key, label: skill.label }));
 const attributes = ATTRIBUTE_KEYS.map(key => ({ value: key, label: ATTRIBUTES[key] }));
 const initialMoney = [0, 0, 300, 600, 1000, 2000, 3000, 5000, 7000, 10000, 13000, 19000, 27000, 36000, 49000, 66000, 88000, 110000, 150000, 200000, 260000];
@@ -49,7 +50,7 @@ export function canCreateCharacter(): boolean {
 
 export function creationSettings(): CreationSettings {
     const stored = game.settings.get(MODULE_ID, CREATION_SETTING) as Partial<CreationSettings> | undefined;
-    return { ...CREATION_DEFAULTS, ...stored };
+    return { ...CREATION_DEFAULTS, ...stored, attributeMethod: stored?.attributeMethod === "rolls" ? "rolls" : "points" };
 }
 
 export async function embedCharacterItems(actor: CharacterActor, items: ItemSource[]): Promise<void> {
@@ -107,8 +108,8 @@ interface Draft {
     token: string;
 }
 
-const initialDraft = (): Draft => ({
-    race: "", initial: "", origin: "", deity: "", base: 1, name: "", age: "", traits: zeroAttributes(), attributeSelection: initialAttributeSelection(), racial: [],
+const initialDraft = (method: AttributeMethod): Draft => ({
+    race: "", initial: "", origin: "", deity: "", base: 1, name: "", age: "", traits: zeroAttributes(), attributeSelection: initialAttributeSelection(method), racial: [],
     alternatives: [], classSkills: [], extraSkills: [], versatile: [], versatilePower: "", originBenefits: [], originPowers: [], cosmopolitanPower: "", aspiranteAttribute: "", nativeWynlla: false, adultChoice: false, ageComplications: [], adultPower: "",
     complication: "", complicationPower: "", granted: [], equipment: [], image: "", token: "",
 });
@@ -401,13 +402,13 @@ function ageEffect(band: ReturnType<typeof ageBand>): Record<string, unknown>[] 
 }
 
 export async function openCharacterCreator(): Promise<void> {
-    if (!canCreateCharacter()) { ui.notifications.warn("A criação de atores precisa estar permitida para seu usuário no Foundry."); return; }
+    if (!canCreateCharacter()) { ui.notifications.warn("Peça ao mestre para habilitar Criar Atores para sua função em Configurar permissões."); return; }
     const settings = creationSettings();
     const epicDefense = game.settings.get("tormenta20", "progressiveDefense");
     const catalog = new CharacterCatalog();
     ui.notifications.info("Carregando o catálogo do criador de personagens…");
     await catalog.load();
-    const draft = initialDraft();
+    const draft = initialDraft(settings.attributeMethod);
     if (!await walk(initialSteps(catalog, draft, settings))) return;
     const race = catalog.entries.get(draft.race)!;
     const band = settings.variedAges ? ageBand(Number(draft.age), race.name) : undefined;
@@ -535,7 +536,10 @@ export async function openCharacterCreator(): Promise<void> {
         const name = catalog.entries.get(id)!.name;
         return (id === draft.initial || isDivineClass(name)) && !availableDevotion(catalog, draft.deity, race.name, name);
     })) throw new Error("A devoção deixou de estar disponível para uma das classes escolhidas.");
-    await persistCharacter(await assemble(), draft, trained);
+    const save = async () => persistCharacter(await assemble(), draft, trained);
+    const attributeRoll = draft.attributeSelection.rolled;
+    if (attributeRoll) await finishCreationWithRoll(attributeRoll.id, save);
+    else await save();
 }
 
 interface CharacterAssembly {
@@ -619,7 +623,8 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
     const actorSource: CharacterAssembly["actorSource"] = { name: draft.name, type: "character", ...(draft.image ? { img: draft.image } : {}),
         ...(draft.token ? { prototypeToken: { texture: { src: draft.token }, actorLink: true } } : { prototypeToken: { actorLink: true } }),
         flags: { [MODULE_ID]: {
-            characterCreation: { age: draft.age === "" ? null : Number(draft.age), ageBand: band?.name ?? null, baseLevel: draft.base, origin: draft.origin, ageChoices: draft.ageComplications, nativeWynlla: draft.nativeWynlla },
+            characterCreation: { age: draft.age === "" ? null : Number(draft.age), ageBand: band?.name ?? null, baseLevel: draft.base, origin: draft.origin, ageChoices: draft.ageComplications, nativeWynlla: draft.nativeWynlla,
+                ...(draft.attributeSelection.rolled ? { attributeRollId: draft.attributeSelection.rolled.id } : {}) },
             [CHARACTER_SCHOOLS_FLAG]: spellSchools,
             ...(spellSchools.magimarcialista ? { [MAGIMARCIAL_SCHOOLS_FLAG]: spellSchools.magimarcialista } : {}),
         } },

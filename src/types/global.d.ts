@@ -221,7 +221,7 @@ declare interface SettingConfig {
     /** Opcional: settings com `config:false` (armazenamento interno) não precisam de label. */
     name?: string;
     hint?: string;
-    scope: "world" | "client";
+    scope: "world" | "client" | "user";
     config: boolean;
     type:
         | BooleanConstructor

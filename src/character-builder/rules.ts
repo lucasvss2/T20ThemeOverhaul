@@ -24,24 +24,13 @@ export const attributeFromRoll = (total: number): number => Math.max(-2, Math.fl
 
 export interface AttributeRollSet {
     results: AttributeRoll[];
-    rerolls: number;
     sum: number;
 }
 
-export async function generateAttributeRolls(roll: () => Promise<AttributeRoll>, signal?: AbortSignal): Promise<AttributeRollSet> {
+export async function generateAttributeRolls(roll: () => Promise<AttributeRoll>): Promise<AttributeRollSet> {
     const results: AttributeRoll[] = [];
-    const next = () => { signal?.throwIfAborted(); return roll(); };
-    for (const _attribute of ATTRIBUTE_KEYS) results.push(await next());
-    let rerolls = 0;
-    let sum = results.reduce((total, result) => total + attributeFromRoll(result.total), 0);
-    while (sum < 6) {
-        const lowest = results.reduce((index, result, i) => result.total < results[index].total ? i : index, 0);
-        const replacement = await next();
-        sum += attributeFromRoll(replacement.total) - attributeFromRoll(results[lowest].total);
-        results[lowest] = replacement;
-        rerolls++;
-    }
-    return { results, rerolls, sum };
+    for (const _attribute of ATTRIBUTE_KEYS) results.push(await roll());
+    return { results, sum: results.reduce((total, result) => total + attributeFromRoll(result.total), 0) };
 }
 
 export function usesRolledAttributes(values: readonly number[], rolls: AttributeRollSet): boolean {

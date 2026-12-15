@@ -18,24 +18,24 @@ describe("geração de atributos do Jogo do Ano", () => {
         ]);
     });
 
-    it("rerrola o menor resultado até a soma convertida atingir o mínimo e valida valores repetidos", async () => {
-        const totals = [13, 8, 15, 18, 10, 9, 4, 14];
+    it("conserva os seis resultados originais mesmo quando a soma é menor que 6", async () => {
+        const totals = [13, 8, 15, 18, 10, 9];
         const pool = await generateAttributeRolls(async () => {
             const total = totals.shift();
             if (total === undefined) throw new Error("Rolagem inesperada");
             return { total, dice: [] };
         });
-        expect(pool.results.map(result => result.total)).toEqual([13, 14, 15, 18, 10, 9]);
-        expect(pool).toMatchObject({ sum: 8, rerolls: 2 });
-        expect(usesRolledAttributes([2, 4, 2, 0, -1, 1], pool)).toBe(true);
+        expect(pool.results.map(result => result.total)).toEqual([13, 8, 15, 18, 10, 9]);
+        expect(pool.sum).toBe(5);
+        expect(usesRolledAttributes([2, 4, -1, 0, -1, 1], pool)).toBe(true);
         expect(usesRolledAttributes([4, 4, 2, 0, -1, 1], pool)).toBe(false);
-        expect(usesRolledAttributes([2, 4, 2, 0, -1], pool)).toBe(false);
+        expect(usesRolledAttributes([2, 4, -1, 0, -1], pool)).toBe(false);
     });
 
-    it("encerra ao atingir exatamente 6 sem pedir uma rolagem adicional", async () => {
+    it("rola exatamente seis vezes mesmo para uma série toda igual", async () => {
         let calls = 0;
         const pool = await generateAttributeRolls(async () => { calls++; return { total: 12, dice: [] }; });
         expect(calls).toBe(6);
-        expect(pool).toMatchObject({ sum: 6, rerolls: 0 });
+        expect(pool.sum).toBe(6);
     });
 });
