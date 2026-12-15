@@ -57,7 +57,7 @@ export interface StepOptions {
     confirm?: string;
     back?: boolean;
     close?: string;
-    setup?: (root: HTMLElement) => void;
+    setup?: (root: HTMLElement) => void | (() => void);
     save?: (data: FormData) => void;
     validate?: (data: FormData) => string | undefined;
 }
@@ -66,6 +66,7 @@ export async function step(options: StepOptions): Promise<"next" | "back" | "clo
     ensureBuilderStyles();
     return new Promise((resolve, reject) => {
         let action: "next" | "back" | "closed" = "closed";
+        let cleanup: void | (() => void);
         // One form is owned by the Foundry dialog. Inline buttons let validation
         // keep the window and all inputs open until the step is complete.
         const { DialogV2 } = foundry.applications.api;
@@ -81,7 +82,7 @@ export async function step(options: StepOptions): Promise<"next" | "back" | "clo
                 </nav></section>`,
             buttons: [{ action: "close", label: "Fechar", type: "button" }],
             rejectClose: false,
-            close: () => resolve(action),
+            close: () => { cleanup?.(); resolve(action); },
             render: (_event, app) => {
                 const root = app.element;
                 const form = root.querySelector("form");
@@ -91,7 +92,7 @@ export async function step(options: StepOptions): Promise<"next" | "back" | "clo
                     return;
                 }
                 wireControls(root);
-                options.setup?.(root);
+                cleanup = options.setup?.(root);
                 function advance(target: "next" | "back" | "closed"): void {
                     const data = new FormData(form!);
                     options.save?.(data);

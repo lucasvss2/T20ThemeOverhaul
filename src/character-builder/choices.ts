@@ -3,6 +3,7 @@ import { checkboxes, escapeHtml, select, step, type Option } from "./dialog";
 import { ATTRIBUTE_KEYS, ATTRIBUTES, CLASS_ABILITIES, classPowerGroup, normalize, spellAllowance } from "./rules";
 import { canCastArcaneClass, isWynllaPower } from "@/atlas/wynlla-rules";
 import { SCHOOLS, validSchools } from "./spell-schools";
+import { cardPicker, entryCard, wireCardPickers } from "./cards";
 
 export const entryOptions = (entries: CatalogEntry[]): Option[] => entries.map(entry => ({ value: entry.uuid, label: entry.name, source: entry.source }));
 export const value = (data: FormData, key: string): string => String(data.get(key) ?? "");
@@ -101,22 +102,22 @@ export async function chooseLevel(args: {
         const attributeOptions = ATTRIBUTE_KEYS.filter(key => !args.lockPhysical || !["for", "des", "con"].includes(key)).map(key => ({ value: key, label: ATTRIBUTES[key] }));
         const raise = powers.find(power => normalize(power.name) === "aumento de atributo");
         const subtitle = ["Escolha de classe", "Ganhos do nível", "Escolas de magia", "Escolhas do nível"][pane];
-        const content = pane === 0 ? select("class", "Classe", classes, choice.classId, { required: true, search: true })
+        const content = pane === 0 ? cardPicker("class", "Classe", classes.map(option => entryCard(option, catalog.entries.get(option.value))), choice.classId)
             : pane === 1 ? `<p><strong>${escapeHtml(className)} ${classLevel}</strong></p><p>+${hp} PV · +${mana} PM</p>${abilities.length ? `<p>${escapeHtml(abilities.join(" · "))}</p>` : ""}`
             : pane === 2 ? checklist("Escolas de magia permanentes", "school", Object.entries(SCHOOLS).map(([value, label]) => ({ value, label })), pickedSchools, 3)
-            : `${classLevel > 1 ? select("power", "Poder do nível", entryOptions(powers), choice.power, { required: true, search: true }) : ""}
-                ${raise ? `<div data-raise>${select("attribute", "Atributo a aumentar", attributeOptions, choice.attribute)}</div>` : ""}
+            : `${classLevel > 1 ? cardPicker("power", "Poder do nível", entryOptions(powers).map((option, index) => entryCard(option, powers[index])), choice.power) : ""}
+                ${raise ? `<div data-raise${choice.power === raise.uuid ? "" : " hidden"}>${select("attribute", "Atributo a aumentar", attributeOptions, choice.attribute)}</div>` : ""}
                 ${pathOptions.length ? select("path", "Escolha da habilidade de classe", entryOptions(pathOptions), choice.path, { required: true }) : ""}
                 ${allowance?.count ? `<fieldset><legend>Magias (${allowance.count})</legend>${Array.from({ length: allowance.count }, (_, i) => select(`spell${i}`, `Magia ${i + 1}`, entryOptions(spells), choice.spells[i] ?? "", { search: true, required: true })).join("")}</fieldset>` : ""}
                 ${classLevel === 1 && !allowance?.count && !pathOptions.length ? "<p>As habilidades automáticas serão incluídas na ficha.</p>" : ""}`;
         const action = await step({ title: `${title} · ${subtitle}`, close, back: pane > 0, confirm: pane === 3 ? "Concluir escolhas" : "Próximo", content,
             setup(root) {
-                const field = root.querySelector<HTMLSelectElement>("[name=power]");
                 const reveal = root.querySelector<HTMLElement>("[data-raise]");
-                if (!field || !reveal) return;
-                const sync = () => { reveal.hidden = field.value !== raise?.uuid; };
-                field.addEventListener("change", sync);
-                sync();
+                if (reveal) root.addEventListener("change", event => {
+                    const field = event.target;
+                    if (field instanceof HTMLInputElement && field.name === "power") reveal.hidden = field.value !== raise?.uuid;
+                });
+                return wireCardPickers(root);
             },
             save(data) {
                 if (pane === 0) {

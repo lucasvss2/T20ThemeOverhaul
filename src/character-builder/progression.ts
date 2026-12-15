@@ -280,7 +280,10 @@ function mountMarker(actor: CharacterActor, root: HTMLElement): void {
     const button = document.createElement("button");
     button.className = "t20-sheet-level-pending";
     button.type = "button";
-    button.textContent = "+";
+    const icon = document.createElement("i");
+    icon.className = "fa-solid fa-plus";
+    icon.setAttribute("aria-hidden", "true");
+    button.append(icon);
     button.title = "Retomar subida de nível";
     button.setAttribute("aria-label", button.title);
     button.addEventListener("click", event => {

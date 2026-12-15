@@ -7,6 +7,7 @@ import { warn } from "@/utils/logging";
 import { CharacterCatalog, CUSTOM_ORIGIN, type CatalogEntry, type ItemSource } from "./catalog";
 import { ageBand, ageSummary, ATTRIBUTE_COST, ATTRIBUTE_KEYS, ATTRIBUTES, classSkills, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, type Attribute } from "./rules";
 import { checklist, classAbilities, chooseLevel, entryOptions, powerChoices, value, values, type LevelChoice } from "./choices";
+import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
 import { escapeHtml, numberField, select, step, walk, type Option, type Step } from "./dialog";
 import { CHARACTER_SCHOOLS_FLAG, MAGIMARCIAL_SCHOOLS_FLAG } from "./spell-schools";
 import { allowsMinorDevotee, CETTE_OBLIGATIONS, isDivineClass } from "@/divindades/minor-catalog";
@@ -167,37 +168,48 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
     const guaranteedTrained = () => [...classTrained(), ...draft.extraSkills, ...draft.versatile];
     const general = () => powerChoices(catalog, klass().name, 1, 1, new Set(), stats(), new Set(guaranteedTrained()),
         entry => entry.category === "geral" && (!isWynllaPower(entry) || canCastArcaneClass(klass().name) && Boolean(spellAllowance(klass().name, 1)?.count)));
+    const names = (ids: string[]) => ids.map(id => catalog.entries.get(id)?.name).filter(Boolean).join(", ");
+    const catalogCards = (type: string) => catalog.list(entry => entry.type === type).map(entry => {
+        const card = entryCard({ value: entry.uuid, label: entry.name, source: entry.source }, entry);
+        if (type !== "race" || card.description) return card;
+        const bonuses = ATTRIBUTE_KEYS.flatMap(key => {
+            const change = Number(entry.system.atributos?.[key]);
+            return change ? [`${ATTRIBUTES[key]} ${change > 0 ? "+" : ""}${change}`] : [];
+        });
+        const dynamic = entry.system.atributosDinamicos?.description;
+        const powers = names(raceGrants(entry));
+        return { ...card, description: [bonuses.join(" · "), dynamic, powers && `Habilidades raciais: ${powers}.`].filter(Boolean).join("\n\n") };
+    });
+    const choose = (key: "race" | "initial" | "origin" | "deity", label: string, options: CardOption[], back: boolean) => step({
+        title: `Criar personagem · ${label}`, back,
+        content: cardPicker(key, label, options, options.some(option => option.value === draft[key]) ? draft[key] : ""),
+        setup: wireCardPickers,
+        save(data) { draft[key] = value(data, key); },
+        validate() { if (!options.some(option => option.value === draft[key])) return `Selecione uma opção em ${label}.`; },
+    });
 
     return [
-        { show: back => step({ title: "Criar personagem · Ficha inicial", back,
-            content: `${select("race", "Raça", entryOptions(catalog.list(entry => entry.type === "race")), draft.race, { required: true, search: true })}
-                ${select("class", "Classe inicial", entryOptions(catalog.list(entry => entry.type === "classe")), draft.initial, { required: true, search: true })}
-                ${select("origin", "Origem", [...catalog.origins].sort(([, a], [, b]) => a.name.localeCompare(b.name, "pt-BR")).map(([id, entry]) => ({ value: id, label: entry.name, source: entry.source })), draft.origin, { required: true, search: true })}
-                ${select("deity", "Divindade", [...catalog.deities].sort(([, a], [, b]) => a.name.localeCompare(b.name, "pt-BR")).map(([id, entry]) => ({ value: id, label: entry.name, source: entry.source })), draft.deity, { search: true })}
-                ${numberField("base", "Nível-base", draft.base, 1, settings.maxBase)}`,
-            setup(root) {
-                const raceField = root.querySelector<HTMLSelectElement>("[name=race]");
-                const classField = root.querySelector<HTMLSelectElement>("[name=class]");
-                const deities = root.querySelector<HTMLSelectElement>("[name=deity]");
-                const search = root.querySelector<HTMLInputElement>('[data-search="t20-build-deity"]');
-                const sync = () => {
-                    if (!raceField || !classField || !deities) return;
-                    const raceName = catalog.entries.get(raceField.value)?.name;
-                    const className = catalog.entries.get(classField.value)?.name;
-                    for (const option of deities.options) {
-                        option.disabled = Boolean(raceName && className && !availableDevotion(catalog, option.value, raceName, className));
-                        if (option.disabled && option.selected) deities.value = "";
-                    }
-                    search?.dispatchEvent(new Event("input"));
-                };
-                raceField?.addEventListener("change", sync);
-                classField?.addEventListener("change", sync);
-                sync();
-            },
-            save(data) { Object.assign(draft, { race: value(data, "race"), initial: value(data, "class"), origin: value(data, "origin"), deity: value(data, "deity"), base: Number(value(data, "base")) }); },
+        { show: back => choose("race", "Raça", catalogCards("race"), back) },
+        { show: back => choose("initial", "Classe inicial", catalogCards("classe"), back) },
+        { show: back => choose("origin", "Origem", [...catalog.origins].sort(([, a], [, b]) => a.name.localeCompare(b.name, "pt-BR")).map(([id, entry]) => {
+            const trained = entry.skills.map(key => skills.find(skill => skill.value === key)?.label ?? key).join(", ");
+            const powers = names(entry.powers);
+            const description = id === CUSTOM_ORIGIN ? "Escolha dois poderes ou um poder e uma perícia."
+                : [descriptionText(catalog.entries.get(id)?.system.description?.value), trained && `Perícias: ${trained}.`, powers && `Poderes: ${powers}.`].filter(Boolean).join("\n\n");
+            return { value: id, label: entry.name, source: entry.source, description };
+        }), back) },
+        { show: back => choose("deity", "Divindade", [{ value: "", label: "Sem divindade" }, ...[...catalog.deities]
+            .filter(([id]) => availableDevotion(catalog, id, race().name, klass().name))
+            .sort(([, a], [, b]) => a.name.localeCompare(b.name, "pt-BR")).map(([id, entry]) => {
+                const powers = names(entry.powers);
+                const description = [descriptionText(catalog.entries.get(entry.record ?? "")?.system.description?.value),
+                    powers && `Poderes concedidos: ${powers}.`].filter(Boolean).join("\n\n");
+                return { value: id, label: entry.name, source: entry.source, description };
+            })], back) },
+        { show: back => step({ title: "Criar personagem · Nível-base", back,
+            content: numberField("base", "Nível-base", draft.base, 1, settings.maxBase),
+            save(data) { draft.base = Number(value(data, "base")); },
             validate() {
-                if (!race() || !klass() || !origin()) return "Escolha raça, classe e origem.";
-                if (!availableDevotion(catalog, draft.deity, race().name, klass().name)) return "A devoção não está disponível para este personagem.";
                 if (!Number.isInteger(draft.base) || draft.base < 1 || draft.base > settings.maxBase) return `Escolha um nível-base de 1 a ${settings.maxBase}.`;
             },
         }) },

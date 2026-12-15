@@ -55,6 +55,95 @@ button.t20-sheet-level-pending:focus-visible {
     min-inline-size: 0;
     padding-inline-start: 2rem;
 }
+.t20-character-builder .builder-card-picker { display: grid; gap: .55rem; min-width: 0; }
+.t20-character-builder .builder-card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+    align-content: start;
+    gap: .55rem;
+    max-height: min(50dvh, 25rem);
+    overflow: auto;
+    scrollbar-gutter: stable;
+    padding: .2rem;
+}
+.t20-character-builder .builder-card { position: relative; min-width: 0; }
+.t20-character-builder .builder-card .builder-card-choice {
+    box-sizing: border-box;
+    align-content: start;
+    padding: .55rem;
+    height: 10.6rem;
+    border: 1px solid var(--builder-border);
+    border-radius: .4rem;
+    background: var(--builder-field);
+    line-height: 1.3;
+    cursor: pointer;
+}
+.t20-character-builder .builder-card .builder-card-choice:hover { background: #433523; }
+.t20-character-builder .builder-card .builder-card-choice:has(input:checked) {
+    background: #3b2e1d;
+    border-color: var(--builder-accent);
+}
+.t20-character-builder .builder-card-choice:has(input:focus-visible) {
+    outline: 2px solid var(--builder-accent);
+    outline-offset: 1px;
+}
+.t20-character-builder .builder-card .builder-card-choice input {
+    position: absolute;
+    top: .55rem;
+    right: .55rem;
+    width: 1rem;
+    height: 1rem;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--builder-border);
+    border-radius: 50%;
+    appearance: none;
+    cursor: pointer;
+}
+.t20-character-builder .builder-card .builder-card-choice input:checked {
+    border-color: var(--builder-accent);
+    background: var(--builder-accent);
+    box-shadow: inset 0 0 0 3px #3b2e1d;
+}
+.t20-character-builder .builder-card-choice .builder-card-title { font-weight: 700; min-height: 1.3em; margin-right: 1.25rem; --lines: 1; }
+.t20-character-builder .builder-card-choice .builder-card-source { min-height: 1.3em; --lines: 1; }
+.t20-character-builder .builder-card-choice .builder-card-description { --lines: 4; }
+.t20-character-builder .builder-card-choice [data-card-text] {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: var(--lines);
+    overflow: hidden;
+}
+.t20-character-builder :is(.builder-card, .builder-card-preview) { overflow-wrap: anywhere; }
+.t20-character-builder :is(.builder-card, .builder-card-preview) .builder-card-source { color: var(--builder-muted); font-size: .82rem; font-weight: 400; }
+.t20-character-builder :is(.builder-card, .builder-card-preview) .builder-card-description { white-space: pre-line; font-weight: 400; }
+.t20-character-builder .builder-card button.builder-card-more {
+    position: absolute;
+    bottom: .38rem;
+    right: .55rem;
+    min-height: 1.5rem;
+    padding: .1rem .35rem;
+    color: var(--builder-accent);
+    font-size: .8rem;
+}
+.t20-character-builder .builder-card-preview {
+    position: fixed;
+    inset: auto;
+    box-sizing: border-box;
+    margin: 0;
+    max-height: calc(100dvh - 16px);
+    overflow: auto;
+    padding: .7rem;
+    color: var(--builder-text);
+    background: var(--builder-bg);
+    border: 1px solid var(--builder-accent);
+    border-radius: .4rem;
+    box-shadow: 0 .4rem 1.1rem #000a;
+}
+.t20-character-builder .builder-card-preview header { display: flex; align-items: start; justify-content: space-between; gap: .5rem; }
+.t20-character-builder .builder-card-preview header button { flex: 0 0 auto; }
+.t20-character-builder .builder-card-preview p:empty { display: none; }
 .t20-character-builder .builder-options { display: flex; flex-wrap: wrap; gap: .45rem; }
 .t20-character-builder .builder-options label { display: flex; align-items: center; border: 1px solid var(--builder-border); border-radius: .3rem; padding: 0 .45rem; }
 .t20-character-builder .builder-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .55rem; }
@@ -108,19 +197,36 @@ button.t20-sheet-level-pending:focus-visible {
     color: #ffe0a8;
     font: .75rem/1.3 system-ui, sans-serif;
 }
-.t20-sheet-level-pending {
-    flex: 0 0 1.45rem !important;
-    width: 1.45rem;
-    height: 1.45rem;
-    min-width: 1.45rem;
-    padding: 0;
-    margin-right: .32rem;
+.tormenta20 .charlevel:has(> button.t20-sheet-level-pending) {
+    flex-wrap: nowrap !important;
+    min-inline-size: max-content;
+}
+.tormenta20 .charlevel:has(> button.t20-sheet-level-pending) > :is(a.config-button, .level) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    height: var(--t20-sheet-level-height, 1.4375rem);
+}
+.tormenta20 .charlevel > button.t20-sheet-level-pending {
+    display: inline-grid;
+    place-items: center;
+    box-sizing: border-box;
+    flex: 0 0 var(--t20-sheet-level-height, 1.4375rem) !important;
+    width: var(--t20-sheet-level-height, 1.4375rem);
+    height: var(--t20-sheet-level-height, 1.4375rem);
+    min-height: 0;
+    min-width: 0;
+    padding: 0 !important;
+    margin: 0;
     color: #211709 !important;
     background: #f9cf83 !important;
     border: 1px solid #f9cf83;
     border-radius: .25rem;
-    font: bold 1rem/1 system-ui, sans-serif;
+    font-size: .65rem;
+    line-height: 1;
     animation: t20-sheet-level-pulse 1.2s ease-in-out 4;
 }
+.charlevel button.t20-sheet-level-pending > i { margin: 0; }
 @keyframes t20-sheet-level-pulse { 50% { box-shadow: 0 0 0 3px #f9cf83; } }
-@media (prefers-reduced-motion: reduce) { .t20-sheet-level-pending { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .tormenta20 .charlevel > button.t20-sheet-level-pending { animation: none; } }
