@@ -369,12 +369,18 @@ function deityStep(catalog: CharacterCatalog, draft: Draft, klass: CatalogEntry,
     const faithful = isDivineClass(klass.name);
     const count = Math.min(deity.powers.length, faithful && !deity.minor ? 2 : 1);
     const minor = deity.minor;
+    const powers = deity.powers.map(id => catalog.entries.get(id)!).filter(Boolean);
+    const options = entryOptions(powers).map(option => entryCard(option, catalog.entries.get(option.value)));
     return step({ title: `Criar personagem · Devoção a ${deity.name}`, back,
         content: `${minor ? `<p>Status divino ${minor.status} · Magias divinas até o ${minor.status}º círculo · Um poder concedido</p>
             ${faithful ? `<p>Você recebe até ${minor.status + 1} PM adicionais, limitados pelo seu nível.</p>` : ""}
             ${normalize(minor.name) === "cette" ? `<p>${CETTE_OBLIGATIONS}</p><p>Confirme com o mestre a disponibilidade de Cette na época da campanha.</p>` : ""}` : ""}
-            ${checklist("Poderes concedidos", "granted", entryOptions(deity.powers.map(id => catalog.entries.get(id)!).filter(Boolean)), draft.granted, count)}`,
-        save(data) { draft.granted = values(data, "granted"); }, validate() { if (draft.granted.length !== count) return "Complete a escolha dos poderes concedidos."; },
+            ${count ? cardPicker("granted", "Poderes concedidos", options, { selected: draft.granted, limit: count }) : ""}`,
+        setup: wireCardPickers,
+        save(data) { draft.granted = values(data, "granted"); },
+        validate() {
+            if (draft.granted.length !== count) return `Escolha ${count} ${count === 1 ? "poder concedido" : "poderes concedidos"}.`;
+        },
     });
 }
 
