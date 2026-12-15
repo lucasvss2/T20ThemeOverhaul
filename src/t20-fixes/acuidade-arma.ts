@@ -162,7 +162,7 @@ export function injectAcuidadeAtaque(item: ItemForAcuidade): () => void {
     const rolls = item.system?.rolls ?? [];
     const atk = rolls.find(r => r.type === "ataque");
     const part1 = atk?.parts?.[1];
-    if (!part1 || !part1[0]) return noop;     // precisa de perícia em parts[1][0]
+    if (!part1 || !part1[0] || part1[0] === "atua") return noop;
     if (part1[1] === "des") return noop;      // já é Destreza
 
     const orig = part1[1];

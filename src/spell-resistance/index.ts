@@ -27,6 +27,7 @@ import { resolveSpellConditions, lookupSpellEntry } from "./conditions-map";
 import { maybeHandleSetaInfalivel, type OnUseEffectLike, type RollLike, type SetaTokenLike } from "@/seta-infalivel/index";
 import { claimNpcUse, getNpcTraits, npcMessageActor, npcMessagePower, npcPowerTargets, npcFearSplashTargets } from "@/npc-combat";
 import { consumeNecromancySacrifice, isInitiate, isNecromancyShadow, necromancySacrifice } from "@/npc-necromancy";
+import { victoryReroll } from "@/magimarcialista/powers";
 
 // ── socketlib handler names ──────────────────────────────────────────────────
 
@@ -1164,7 +1165,7 @@ function openUnifiedSpellModal(preReq: SpellResistPreRollRequest): void {
                 }
 
                 void (async () => {
-                    const roll = new Roll(automaticFailure ? "0" : parts.join(" "));
+                    let roll = new Roll(automaticFailure ? "0" : parts.join(" "));
                     await roll.evaluate({ async: true });
 
                     // Desconta PM apenas na PRIMEIRA rolagem; rerolls s\u00e3o livres
@@ -1174,6 +1175,11 @@ function openUnifiedSpellModal(preReq: SpellResistPreRollRequest): void {
                             const cur = targetActor.system?.attributes?.pm?.value ?? 0;
                             await targetActor.update({ "system.attributes.pm.value": Math.max(0, cur - totalPm) });
                         }
+                    }
+
+                    if (!automaticFailure && targetActor && !hasRolledResist) {
+                        const result = await victoryReroll(targetActor as unknown as Parameters<typeof victoryReroll>[0], roll as unknown as Parameters<typeof victoryReroll>[1]);
+                        roll = result as unknown as Roll;
                     }
 
                     const d20Res = (roll.dice?.[0] as { results?: { active?: boolean; result?: number }[] } | undefined)

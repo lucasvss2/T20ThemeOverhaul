@@ -201,7 +201,8 @@ export function computeEffectiveCriticoM(
         }
     }
 
-    return baseM + delta;
+    const packFlank = message.rolls?.find(roll => roll.options?.["type"] === "attack")?.options?.["t20PackFlank"];
+    return Math.max(1, baseM + delta - (typeof packFlank === "number" ? packFlank : 0));
 }
 
 export function getBonusDie(level: number): string {

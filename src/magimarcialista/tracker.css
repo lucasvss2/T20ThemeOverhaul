@@ -1,0 +1,38 @@
+.t20-magimarcial-tracker {
+    margin: 4px 0;
+    padding: 8px;
+    border: 1px solid #b19767;
+    border-radius: 4px;
+    background: #241c15;
+    color: #f5e8d1;
+}
+.t20-magimarcial-balances, .t20-magimarcial-charge {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.t20-magimarcial-charge output { margin-inline: 4px; font-weight: bold; }
+.t20-magimarcial-tracker button {
+    width: auto;
+    min-width: 26px;
+    padding-inline: 6px;
+    background: #3f2d1e !important;
+    color: #fff0d5 !important;
+    border: 1px solid #b19767 !important;
+}
+.t20-magimarcial-tracker button:enabled:hover { background: #5d4028 !important; }
+.t20-magimarcial-tracker button:focus-visible {
+    outline: 2px solid #ffe6a8 !important;
+    outline-offset: 2px;
+}
+.t20-dialog .t20-magimarcial-use, .t20-dialog .t20-magimarcial-schools label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #f5e8d1 !important;
+}
+.t20-dialog .t20-magimarcial-schools { display: grid; gap: 6px; grid-template-columns: repeat(2, 1fr); }
+.t20-dialog .t20-magimarcial-use input[type="number"] { min-width: 4em; max-width: 6em; border-color: #b19767 !important; }
+.t20-dialog .t20-magimarcial-use input:focus-visible,
+.t20-dialog .t20-magimarcial-schools input:focus-visible { outline: 2px solid #ffe6a8 !important; outline-offset: 2px; }

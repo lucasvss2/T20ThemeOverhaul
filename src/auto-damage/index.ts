@@ -1063,6 +1063,7 @@ function setupCreateChatHook(): void {
         const attackRoll = rolls.find((r) => (r.options as Record<string, unknown>)?.["type"] === "attack");
         const damageRoll = rolls.find((r) => (r.options as Record<string, unknown>)?.["type"] === "damage");
         if (!attackRoll || !damageRoll) return;
+        if ((attackRoll.options as Record<string, unknown>)?.["t20FaroMiss"]) return;
 
         const attackTotal   = attackRoll.total ?? 0;
         const damageTotal   = damageRoll.total ?? 0;

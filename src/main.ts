@@ -61,6 +61,7 @@ import { setupAdamante } from "./adamante/index";
 import { setupCruzado, grantAlmaGuerreira, diagnoseCruzado } from "./cruzado/index";
 import { setupCapanga } from "./capanga/index";
 import { setupFlanking } from "./flanking";
+import { setupMagimarcialista } from "./magimarcialista";
 import { setupAspiranteHeroi } from "./aspirante-heroi/index";
 import { setupVenenoAprimorado } from "./veneno-aprimorado/index";
 import { setupAdagaNoturna } from "./adaga-noturna/index";
@@ -185,6 +186,7 @@ Hooks.once("setup", () => {
     setupGolpePessoal();          // Golpe Pessoal (guerreiro): build de efeitos + uso com PM + injeção no ataque + pós-dano
     setupMembrosExtras();         // Membros Extras (Tormenta): 2 patas insetoides reais, ataque extra (2 PM cada) ao Agredir c/ outra arma, 1x/rodada
     setupPocoesPergaminhos();     // Poções/Pergaminhos: usar importa+conjura a magia real (compêndio pocoes-pergaminhos) + identificação (Misticismo/Visão Mística)
+    setupMagimarcialista();      // Cadência, Bravado, Magificação e escolas da classe
     setupAlchemy();
     setupSlipperyArea();
     setupTemeroso();
