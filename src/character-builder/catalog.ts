@@ -3,6 +3,7 @@ import { warn } from "@/utils/logging";
 import { minorDeities, minorDeity, type MinorDeity } from "@/divindades/minor-catalog";
 import { normalize } from "./rules";
 import { uniqueRaceOptions } from "./race-options";
+import { bookPrice } from "./equipment-prices";
 
 export interface CatalogEntry {
     uuid: string;
@@ -162,6 +163,8 @@ export class CharacterCatalog {
         if (entry.data) return structuredClone(entry.data);
         const item = await this.resolveItem(entry);
         const source = item.toObject();
+        const price = bookPrice(entry);
+        if (price != null) source.system.preco = price;
         delete source._id;
         source.folder = null;
         source._stats = { ...source._stats, compendiumSource: uuid };

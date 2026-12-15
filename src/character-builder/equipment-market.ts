@@ -2,6 +2,7 @@ import type { CatalogEntry } from "./catalog";
 import { HEAVY_CLASSES, MARTIAL_CLASSES, normalize } from "./rules";
 import type { EquipmentUpgrades } from "./equipment-upgrades";
 import type { StartingMoneyRoll } from "./equipment-roll";
+import { bookPrice } from "./equipment-prices";
 
 // Jogo do Ano, tabela 3-1 (p. 140). Valores em tibares de prata.
 const STARTING_MONEY = [0, 0, 300, 600, 1000, 2000, 3000, 5000, 7000, 10000, 13000, 19000, 27000, 36000, 49000, 66000, 88000, 110000, 150000, 200000, 260000];
@@ -31,7 +32,8 @@ export function emptyEquipment(): EquipmentDraft {
 }
 
 export function itemPrice(entry: CatalogEntry): number | undefined {
-    const raw = entry.system.preco;
+    const published = bookPrice(entry);
+    const raw = published === undefined ? entry.system.preco : published;
     if (raw == null || raw === "") return undefined;
     const value = Number(raw);
     return Number.isFinite(value) && value >= 0 ? Math.round(value * 100) : undefined;
