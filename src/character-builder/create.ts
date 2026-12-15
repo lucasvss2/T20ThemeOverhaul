@@ -8,6 +8,7 @@ import { CharacterCatalog, CUSTOM_ORIGIN, type CatalogEntry, type ItemSource } f
 import { ageBand, ageSummary, ATTRIBUTE_COST, ATTRIBUTE_KEYS, ATTRIBUTES, classSkills, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, type Attribute } from "./rules";
 import { checklist, classAbilities, chooseLevel, entryOptions, powerChoices, value, values, type LevelChoice } from "./choices";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
+import { raceGrants } from "./race-options";
 import { escapeHtml, numberField, select, step, walk, type Option, type Step } from "./dialog";
 import { CHARACTER_SCHOOLS_FLAG, MAGIMARCIAL_SCHOOLS_FLAG } from "./spell-schools";
 import { allowsMinorDevotee, CETTE_OBLIGATIONS, isDivineClass } from "@/divindades/minor-catalog";
@@ -134,10 +135,6 @@ function availableDevotion(catalog: CharacterCatalog, deity: string, race: strin
         hasClass(actor, "paladino") && worshipedMinorDeity(actor)?.name === minor.name);
 }
 
-function raceGrants(race: CatalogEntry): string[] {
-    return (race.system.grants ?? []).flatMap((grant: { choices?: Array<{ uuid: string }> }) => (grant.choices ?? []).map(choice => choice.uuid));
-}
-
 function fileField(name: string, label: string, path: string): string {
     return `<label>${label}<input type="text" name="${name}" value="${escapeHtml(path)}" placeholder="Caminho no Foundry ou URL HTTPS" autocomplete="off"></label><button type="button" data-builder-file="${name}">Selecionar arquivo</button>`;
 }
@@ -156,6 +153,7 @@ function validImage(path: string): boolean {
 }
 
 function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: CreationSettings): Step[] {
+    const raceOptions = catalog.races();
     const race = () => catalog.entries.get(draft.race)!;
     const klass = () => catalog.entries.get(draft.initial)!;
     const origin = () => catalog.origins.get(draft.origin)!;
@@ -169,14 +167,14 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
     const general = () => powerChoices(catalog, klass().name, 1, 1, new Set(), stats(), new Set(guaranteedTrained()),
         entry => entry.category === "geral" && (!isWynllaPower(entry) || canCastArcaneClass(klass().name) && Boolean(spellAllowance(klass().name, 1)?.count)));
     const names = (ids: string[]) => ids.map(id => catalog.entries.get(id)?.name).filter(Boolean).join(", ");
-    const catalogCards = (type: string) => catalog.list(entry => entry.type === type).map(entry => {
+    const catalogCards = (entries: CatalogEntry[]) => entries.map(entry => {
         const card = entryCard({ value: entry.uuid, label: entry.name, source: entry.source }, entry);
-        if (type !== "race" || card.description) return card;
+        if (entry.type !== "race" || card.description) return card;
         const bonuses = ATTRIBUTE_KEYS.flatMap(key => {
             const change = Number(entry.system.atributos?.[key]);
             return change ? [`${ATTRIBUTES[key]} ${change > 0 ? "+" : ""}${change}`] : [];
         });
-        const dynamic = entry.system.atributosDinamicos?.description;
+        const dynamic = Array.from(entry.system.atributosDinamicos?.value ?? []).length ? entry.system.atributosDinamicos.description : "";
         const powers = names(raceGrants(entry));
         return { ...card, description: [bonuses.join(" · "), dynamic, powers && `Habilidades raciais: ${powers}.`].filter(Boolean).join("\n\n") };
     });
@@ -189,8 +187,8 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
     });
 
     return [
-        { show: back => choose("race", "Raça", catalogCards("race"), back) },
-        { show: back => choose("initial", "Classe inicial", catalogCards("classe"), back) },
+        { show: async back => choose("race", "Raça", catalogCards(await raceOptions), back) },
+        { show: back => choose("initial", "Classe inicial", catalogCards(catalog.list(entry => entry.type === "classe")), back) },
         { show: back => choose("origin", "Origem", [...catalog.origins].sort(([, a], [, b]) => a.name.localeCompare(b.name, "pt-BR")).map(([id, entry]) => {
             const trained = entry.skills.map(key => skills.find(skill => skill.value === key)?.label ?? key).join(", ");
             const powers = names(entry.powers);

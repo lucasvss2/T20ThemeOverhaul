@@ -2,6 +2,7 @@ import { MODULE_ID } from "@/constants";
 import { warn } from "@/utils/logging";
 import { minorDeities, minorDeity, type MinorDeity } from "@/divindades/minor-catalog";
 import { normalize } from "./rules";
+import { uniqueRaceOptions } from "./race-options";
 
 export interface CatalogEntry {
     uuid: string;
@@ -129,19 +130,43 @@ export class CharacterCatalog {
         return [...this.entries.values()].filter(filter).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
     }
 
+    async races(): Promise<CatalogEntry[]> {
+        const groups = new Map<string, CatalogEntry[]>();
+        for (const entry of this.list(item => item.type === "race")) {
+            const key = normalize(entry.name);
+            const group = groups.get(key);
+            if (group) group.push(entry);
+            else groups.set(key, [entry]);
+        }
+        const races = await Promise.all([...groups.values()].map(async group => {
+            if (group.length < 2) return group;
+            const candidates = await Promise.all(group.map(async entry => {
+                const item = await this.resolveItem(entry).then(doc => doc.toObject()).catch(() => undefined);
+                return { entry, item };
+            }));
+            return uniqueRaceOptions(candidates, this.entries);
+        }));
+        return races.flat();
+    }
+
     async item(uuid: string): Promise<ItemSource> {
         const entry = this.entries.get(uuid);
         if (!entry) throw new Error("Uma das opções deixou de estar disponível no catálogo.");
         if (entry.data) return structuredClone(entry.data);
-        const resolver = (globalThis as unknown as { fromUuid(uuid: string): Promise<ItemDocument | null> }).fromUuid;
-        const item = await resolver(uuid);
-        if (!item || !item.testUserPermission(game.user, "OBSERVER")) throw new Error(`Sem acesso a ${entry.name}.`);
+        const item = await this.resolveItem(entry);
         const source = item.toObject();
         delete source._id;
         source.folder = null;
         source._stats = { ...source._stats, compendiumSource: uuid };
         source.flags = { ...source.flags, [MODULE_ID]: { ...source.flags?.[MODULE_ID], characterSource: uuid } };
         return source;
+    }
+
+    private async resolveItem(entry: CatalogEntry): Promise<ItemDocument> {
+        const resolver = (globalThis as unknown as { fromUuid(uuid: string): Promise<ItemDocument | null> }).fromUuid;
+        const item = await resolver(entry.uuid);
+        if (!item || !item.testUserPermission(game.user, "OBSERVER")) throw new Error(`Sem acesso a ${entry.name}.`);
+        return item;
     }
 
     private addRuleContent(): void {
