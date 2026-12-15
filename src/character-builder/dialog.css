@@ -156,6 +156,17 @@ button.t20-sheet-level-pending:focus-visible {
     cursor: pointer;
 }
 .t20-character-builder .builder-card .builder-card-choice:hover { background: #433523; }
+.t20-character-builder .builder-card[data-card-restricted] .builder-card-choice {
+    color: #e0ddd8;
+    background: #292725;
+    border-color: #938d83;
+}
+.t20-character-builder .builder-card[data-card-restricted] .builder-card-source { color: #c6c2bc; }
+.t20-character-builder .builder-card[data-card-restricted] > label > input:disabled {
+    border-color: #938d83;
+    background: #292725;
+    opacity: 1;
+}
 .t20-character-builder .builder-card .builder-card-choice:has(input:checked) {
     background: #3b2e1d;
     border-color: var(--builder-accent);

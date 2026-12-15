@@ -3,7 +3,7 @@ import { checkboxes, escapeHtml, select, step, walk, type Option, type Step } fr
 import { ATTRIBUTE_KEYS, ATTRIBUTES, CLASS_ABILITIES, classPowerGroup, normalize, spellAllowance } from "./rules";
 import { canCastArcaneClass, isWynllaPower } from "@/atlas/wynlla-rules";
 import { SCHOOLS, validSchools } from "./spell-schools";
-import { cardPicker, entryCard, wireCardPickers } from "./cards";
+import { cardPicker, descriptionText, entryCard, wireCardPickers } from "./cards";
 import { classDecisionSteps, EMPTY_CLASS_DECISIONS, lineageName, type ClassDecisions } from "./class-decisions";
 
 export const entryOptions = (entries: CatalogEntry[]): Option[] => entries.map(entry => ({ value: entry.uuid, label: entry.name, source: entry.source }));
@@ -26,26 +26,30 @@ export const classAbilities = (catalog: CharacterCatalog, className: string, lev
     return required.map(name => candidates.find(entry => normalize(entry.name) === normalize(name))?.uuid).filter((id): id is string => Boolean(id));
 };
 
-function minimums(entry: CatalogEntry): string {
-    const doc = new DOMParser().parseFromString(entry.system.description?.value ?? "", "text/html");
-    const text = doc.body.textContent ?? "";
+export function powerMinimums(entry: CatalogEntry): string {
+    const text = descriptionText(entry.system.description?.value);
     const match = text.match(/pr[eé][ -]requisitos?\s*[:.]\s*([^.!?]+)/i);
     return match?.[1].trim() ?? "";
 }
 
 const generalGroups = new Set(["combate", "destino", "magia", "tormenta", "grupo"]);
 
-export function powerChoices(catalog: CharacterCatalog, className: string, classLevel: number, characterLevel: number, known: Set<string>, attrs: Record<string, number>, trained: Set<string>, available: (entry: CatalogEntry) => boolean = () => true): CatalogEntry[] {
-    const names = new Set([...catalog.entries.values()].filter(item => item.type === "poder").map(item => normalize(item.name)));
+export function powerCandidates(catalog: CharacterCatalog, className: string, available: (entry: CatalogEntry) => boolean): CatalogEntry[] {
     return catalog.list(entry => {
         if (entry.type !== "poder" || entry.flags?.["t20-theme-overhaul"]?.divindade || /^linhagem .+ basica$/.test(normalize(entry.name)) || /\.(?:habilidades-ameacas|habilidades-de-criaturas|parceiros(?:-bestiario)?|distincoes|poderes-distincao)\.Item\./i.test(entry.uuid) || !available(entry)) return false;
         const group = normalize(entry.subtype);
         const isGeneral = entry.category === "geral" && (generalGroups.has(group) || entry.uuid.startsWith("Item.") && !["parceiros", "divindade", "complicacao"].includes(group));
-        if (!isGeneral && !(entry.category === "classe" && [normalize(className), classPowerGroup(className)].includes(group))) return false;
+        return isGeneral || entry.category === "classe" && [normalize(className), classPowerGroup(className)].includes(group);
+    });
+}
+
+export function powerChoices(catalog: CharacterCatalog, className: string, classLevel: number, characterLevel: number, known: Set<string>, attrs: Record<string, number>, trained: Set<string>, available: (entry: CatalogEntry) => boolean = () => true): CatalogEntry[] {
+    const names = new Set([...catalog.entries.values()].filter(item => item.type === "poder").map(item => normalize(item.name)));
+    return powerCandidates(catalog, className, available).filter(entry => {
         const key = normalize(entry.name);
         const description = entry.system.description?.value ?? "";
         if (known.has(key) && !/pode escolher este poder (outras|mais) vezes|uma vez por patamar/i.test(description)) return false;
-        const requirements = normalize(minimums(entry));
+        const requirements = normalize(powerMinimums(entry));
         for (const match of requirements.matchAll(/\b(for|des|con|int|sab|car)\s+(\d+)\b/g)) {
             if ((attrs[match[1]] ?? 0) < Number(match[2])) return false;
         }

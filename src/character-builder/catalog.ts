@@ -4,6 +4,7 @@ import { minorDeities, minorDeity, type MinorDeity } from "@/divindades/minor-ca
 import { normalize } from "./rules";
 import { uniqueRaceOptions } from "./race-options";
 import { bookPrice } from "./equipment-prices";
+import { originPowers, standardOrigins, type OriginDefinition } from "./origin-rules";
 
 export interface CatalogEntry {
     uuid: string;
@@ -55,24 +56,10 @@ interface ItemPack {
     getIndex(options: { fields: string[] }): Promise<{ contents: PackIndex[] }>;
 }
 
-const fields = ["type", "system.tipo", "system.subtipo", "system.source", "system.pericias", "system.pvPorNivel", "system.pmPorNivel", "system.niveis", "system.circulo", "system.escola", "system.atributos", "system.atributosDinamicos", "system.grants", "system.proficiencia", "system.propriedades", "system.preco", "system.espacos", "system.alcance", "system.rolls", "system.qtd", "system.upgrades", "system.description.value", "_stats.compendiumSource", "flags.core.sourceId", `flags.${MODULE_ID}.divindade`];
+const fields = ["type", "system.tipo", "system.subtipo", "system.source", "system.pericias", "system.pvPorNivel", "system.pmPorNivel", "system.niveis", "system.circulo", "system.escola", "system.atributos", "system.atributosDinamicos", "system.grants", "system.proficiencia", "system.propriedades", "system.preco", "system.espacos", "system.alcance", "system.area", "system.rolls", "system.qtd", "system.upgrades", "system.description.value", "_stats.compendiumSource", "flags.core.sourceId", `flags.${MODULE_ID}.divindade`];
 const relevant = new Set(["race", "classe", "origem", "poder", "magia", "arma", "equipamento", "consumivel", "tesouro"]);
 export const CUSTOM_ORIGIN = "builder:personalizada";
 const BESTIARY_VAMPIRE = `Compendium.${MODULE_ID}.racas-bestiario.Item.32f40e123f4e2882`;
-
-const standardOrigins: Record<string, string[]> = {
-    "Acólito": ["cura", "reli", "vont"], "Amigo dos Animais": ["ades", "cava", "sobr"],
-    Artesão: ["ofic", "vont"], Artista: ["atua", "enga"], Assistente: ["cura", "ofic"],
-    Batedor: ["furt", "perc", "sobr"], Capanga: ["inti", "luta"], Charlatão: ["enga", "joga"],
-    Circense: ["acro", "atua", "refl"], Criminoso: ["enga", "furt", "ladi"], Curandeiro: ["cura", "vont"],
-    Eremita: ["mist", "reli", "sobr"], Escravo: ["atle", "fort", "vont"], Forasteiro: ["cava", "pilo", "sobr"],
-    Gladiador: ["atle", "atua", "luta"], Guarda: ["guer", "luta", "perc"], Herdeiro: ["nobr", "ofic"],
-    "Herói Camponês": ["ades", "ofic", "sobr"], Marujo: ["atle", "joga", "pilo"], Mateiro: ["atle", "furt", "sobr"],
-    Membro: ["dipl", "ofic"], Mercador: ["dipl", "intu", "ofic"], Minerador: ["atle", "fort", "ofic"],
-    Nômade: ["cava", "sobr"], Pivete: ["furt", "inic", "ladi"], Refugiado: ["fort", "refl", "sobr"], Seguidor: ["ofic", "vont"],
-    Selvagem: ["perc", "refl", "sobr"], Soldado: ["fort", "guer", "luta", "pont"], Taverneiro: ["dipl", "joga", "ofic"],
-    Trabalhador: ["atle", "fort", "ofic"], "Estudioso": ["conh", "inve", "mist"],
-};
 
 const ageComplications: Array<[string, string, Record<string, number>?]> = [
     ["Catarata", "Sofre −5 em Percepção e Pontaria.", { perc: -5, pont: -5 }],
@@ -110,7 +97,7 @@ function fromIndex(item: PackIndex, uuid: string, label: string): CatalogEntry {
 
 export class CharacterCatalog {
     readonly entries = new Map<string, CatalogEntry>();
-    readonly origins = new Map<string, { name: string; source: string; skills: string[]; powers: string[]; regional: boolean }>();
+    readonly origins = new Map<string, OriginDefinition>();
     readonly deities = new Map<string, { name: string; source: string; powers: string[]; record?: string; minor?: MinorDeity }>();
 
     async load(): Promise<void> {
@@ -201,18 +188,19 @@ export class CharacterCatalog {
 
     private buildOrigins(): void {
         this.origins.set(CUSTOM_ORIGIN, { name: "Personalizada", source: "Criador de personagens", skills: [], powers: [], regional: false });
-        for (const [name, skills] of Object.entries(standardOrigins)) {
-            const powers = this.list(entry => entry.category === "origem" && !entry.uuid.includes("atlas") && normalize(entry.subtype) === normalize(name)).map(entry => entry.uuid);
-            this.origins.set(`origin:${normalize(name)}`, { name, source: "Jogo do Ano", skills, powers, regional: false });
+        const powers = this.list(entry => entry.type === "poder" && ["origem", "geral"].includes(entry.category));
+        for (const [name, rule] of Object.entries(standardOrigins)) {
+            this.origins.set(`origin:${normalize(name)}`, {
+                ...rule, name, source: "Jogo do Ano", powers: originPowers(name, rule.powers, powers), regional: false,
+            });
         }
         for (const entry of this.list(item => item.type === "origem" || item.category === "origem")) {
-            if (entry.type !== "origem" && !/atlas/i.test(entry.uuid + entry.source)) {
-                const key = `origin:${normalize(entry.subtype)}`;
-                if (this.origins.has(key)) continue;
-                this.origins.set(key, { name: entry.subtype || entry.name, source: entry.source, powers: [entry.uuid], skills: [], regional: false });
-            } else {
-                this.origins.set(entry.uuid, { name: entry.name, source: entry.source, powers: [entry.uuid], skills: [], regional: true });
-            }
+            const regional = /atlas/i.test(entry.uuid + entry.source);
+            const fixed = regional || entry.type === "origem" || normalize(entry.subtype) === "mundana";
+            const key = fixed ? entry.uuid : `origin:${normalize(entry.subtype || entry.name)}`;
+            if (this.origins.has(key)) continue;
+            this.origins.set(key, { name: fixed ? entry.name : entry.subtype || entry.name, source: entry.source,
+                powers: [entry.uuid], skills: [], regional, fixed });
         }
     }
 

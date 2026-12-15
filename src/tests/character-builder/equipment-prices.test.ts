@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { CharacterCatalog, type CatalogEntry } from "@/character-builder/catalog";
-import { emptyEquipment, equipmentAccount, itemPrice } from "@/character-builder/equipment-market";
+import { emptyEquipment, equipmentAccount, itemPrice, startingCoins, tibar } from "@/character-builder/equipment-market";
 
 const corePack = "Compendium.tormenta20.equipamentos.Item.";
 const magicPack = "Compendium.tormenta20.equipamentos-magicos.Item.";
@@ -47,4 +47,14 @@ describe("preços dos livros no criador", () => {
         expect(itemPrice({ ...entry("Item.importado", "Carruagem", 200), compendiumSource })).toBe(50_000);
         expect(itemPrice({ ...entry("Item.personalizado", "Carruagem", 275), compendiumSource })).toBe(27_500);
     });
+});
+
+it("exibe o saldo fracionário em cobre e grava as mesmas moedas na ficha", () => {
+    expect(tibar(63_250)).toBe("T$ 632 e 5 TC");
+    expect(tibar(3250)).toBe("T$ 32 e 5 TC");
+    expect(tibar(50)).toBe("5 TC");
+    expect(tibar(25)).toBe("2,5 TC");
+    expect(tibar(-150)).toBe("−(T$ 1 e 5 TC)");
+    expect(tibar(60_000)).toBe("T$ 600");
+    expect(startingCoins(63_250)).toEqual({ tp: 632, tc: 5 });
 });

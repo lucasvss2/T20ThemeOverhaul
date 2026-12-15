@@ -6,7 +6,7 @@ import { T20_SKILLS } from "@/hidden-test/skills";
 import { warn } from "@/utils/logging";
 import { CharacterCatalog, CUSTOM_ORIGIN, type CatalogEntry, type ItemSource } from "./catalog";
 import { ageBand, ageSummary, ATTRIBUTE_KEYS, ATTRIBUTES, classSkills, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, zeroAttributes, type Attribute } from "./rules";
-import { checklist, classAbilities, chooseLevel, entryOptions, learnedSpells, learnedSpellTradition, powerChoices, spellCards, value, values, type LevelChoice } from "./choices";
+import { checklist, classAbilities, chooseLevel, entryOptions, learnedSpells, learnedSpellTradition, powerCandidates, powerChoices, spellCards, value, values, type LevelChoice } from "./choices";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
 import { raceGrants, racialAttributeChoiceCount } from "./race-options";
 import { chooseAttributes, initialAttributeSelection, type AttributeMethod } from "./attribute-step";
@@ -17,19 +17,25 @@ import { allowsMinorDevotee, CETTE_OBLIGATIONS, isDivineClass } from "@/divindad
 import { hasClass, worshipedMinorDeity } from "@/divindades/minor-runtime";
 import { applyAspirante, ASPIRANTE_ATTRIBUTE_FLAG, buildAspiranteAE, isAspiranteHeroiPoder } from "@/aspirante-heroi";
 import { COMPLICATION_POWER_FLAG, qualifiesForClassComplicationPower } from "./complications";
-import { emptyEquipment, equipmentAccount, equipmentForClass, isStartingEquipment, selectedKit, startingCoins, startingFunds, tibar, type EquipmentDraft } from "./equipment-market";
+import { emptyEquipment, equipmentAccount, equipmentForClass, isStartingEquipment, itemPrice, selectedKit, startingCoins, startingFunds, tibar, type EquipmentDraft } from "./equipment-market";
 import { marketStep, startingEquipmentStep } from "./equipment-step";
 import { applyEquipmentUpgrades, emptyUpgrades, upgradeCost } from "./equipment-upgrades";
 import { finishStartingMoneyRoll } from "./equipment-roll";
 import { CLASS_DECISIONS_FLAG, classDecisionItems, classDecisionSteps, classDecisionTraining, decisionData, EMPTY_CLASS_DECISIONS, type ClassDecisions } from "./class-decisions";
 import { LINHAGEM_DRACONICA_ELEMENT_FLAG, readLinhagemElement, syncLinhagem } from "@/linhagem-draconica";
 import { applyDuploAbility, duploAbilities, duploSpells, isDuploFeerico, type DuploAbility } from "./duplo-feerico";
+import { benefitRestriction, type BenefitContext } from "./benefit-restrictions";
+import { fixedOriginSkills, originTrades, specifiedOriginTrade, tradeSkill } from "./origin-rules";
+import { fixedOriginGrants, specialOriginStep, specialOriginSummary, type SpecialOriginChoice } from "./special-origin-choices";
 
 export const CREATION_SETTING = "characterCreation";
 export interface CreationSettings { maxBase: number; variedAges: boolean; complications: boolean; attributeMethod: AttributeMethod; startingMoneyMultiplier: number }
 export const CREATION_DEFAULTS: CreationSettings = { maxBase: 1, variedAges: false, complications: false, attributeMethod: "points", startingMoneyMultiplier: 1 };
 const skills: Option[] = [...T20_SKILLS, { key: "ofic", label: "Ofício" }].map(skill => ({ value: skill.key, label: skill.label }));
 const attributes = ATTRIBUTE_KEYS.map(key => ({ value: key, label: ATTRIBUTES[key] }));
+const HERANCA_EXTRA = "builder:heranca-extra";
+const skillLabel = (key: string): string => [...skills, ...originTrades].find(skill => skill.value === key)?.label
+    ?? (key.startsWith("trade:") ? `Ofício (${key.slice(6)})` : key);
 
 export interface CharacterActor extends FoundryActor {
     nivel: number;
@@ -103,6 +109,9 @@ interface Draft {
     versatilePower: string;
     originBenefits: string[];
     originPowers: string[];
+    originTrained: string[];
+    trade?: string;
+    specialOrigin?: SpecialOriginChoice;
     duploAbility?: DuploAbility;
     duploSpell?: string;
     cosmopolitanPower: string;
@@ -121,7 +130,7 @@ interface Draft {
 
 const initialDraft = (method: AttributeMethod): Draft => ({
     race: "", initial: "", initialDecisions: EMPTY_CLASS_DECISIONS(), origin: "", deity: "", base: 1, name: "", age: "", traits: zeroAttributes(), attributeSelection: initialAttributeSelection(method), racial: [],
-    alternatives: [], classSkills: [], extraSkills: [], versatile: [], versatilePower: "", originBenefits: [], originPowers: [], cosmopolitanPower: "", aspiranteAttribute: "", nativeWynlla: false, adultChoice: false, ageComplications: [], adultPower: "",
+    alternatives: [], classSkills: [], extraSkills: [], versatile: [], versatilePower: "", originBenefits: [], originPowers: [], originTrained: [], cosmopolitanPower: "", aspiranteAttribute: "", nativeWynlla: false, adultChoice: false, ageComplications: [], adultPower: "",
     complication: "", complicationPower: "", granted: [], equipment: emptyEquipment(), image: "", token: "",
 });
 
@@ -180,6 +189,14 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
     };
     const classTrained = () => [...classPlan().fixed, ...draft.alternatives, ...draft.classSkills];
     const guaranteedTrained = () => [...classTrained(), ...draft.extraSkills, ...draft.versatile];
+    const generalCandidates = () => powerCandidates(catalog, klass().name, entry => entry.category === "geral");
+    const powerNames = new Set(catalog.list(entry => entry.type === "poder").map(entry => normalize(entry.name)));
+    const benefitContext = (trained: string[], includeVersatile = true): BenefitContext => ({
+        trained, skills, names: powerNames, attrs: stats(), className: klass().name,
+        canCast: Boolean(spellAllowance(klass().name, 1)?.count),
+        known: new Set([...raceGrants(race()), ...classAbilities(catalog, klass().name, 1), ...classDecisionItems(draft.initialDecisions),
+            ...(includeVersatile ? [draft.versatilePower] : [])].map(id => normalize(catalog.entries.get(id)?.name ?? ""))),
+    });
     const general = () => powerChoices(catalog, klass().name, 1, 1, new Set(), stats(), new Set(guaranteedTrained()),
         entry => entry.category === "geral" && (!isWynllaPower(entry) || canCastArcaneClass(klass().name) && Boolean(spellAllowance(klass().name, 1)?.count)));
     const names = (ids: string[]) => ids.map(id => catalog.entries.get(id)?.name).filter(Boolean).join(", ");
@@ -291,21 +308,71 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
             });
         } },
         { show: back => {
-            const versatile = raceGrants(race()).some(uuid => normalize(catalog.entries.get(uuid)?.name ?? "") === "versatil");
-            const extra = Math.max(0, stats().int);
-            if (!versatile && !extra) { draft.extraSkills = []; draft.versatile = []; draft.versatilePower = ""; return Promise.resolve("skip" as const); }
             const choices = excluding(skills, classTrained());
-            return step({ title: "Criar personagem · Perícias adicionais", back,
-                content: `${checklist("Treinos por Inteligência", "int", choices, draft.extraSkills, extra)}
-                    ${versatile ? `${checklist("Versátil", "versatile", choices, draft.versatile, 2)}${select("versatilePower", "Poder geral no lugar de um treino de Versátil", entryOptions(general()), draft.versatilePower, { search: true })}` : ""}`,
-                save(data) { draft.extraSkills = values(data, "int"); draft.versatile = values(data, "versatile"); draft.versatilePower = value(data, "versatilePower"); },
+            const count = Math.min(choices.length, Math.max(0, stats().int));
+            if (!count) { draft.extraSkills = []; return Promise.resolve("skip" as const); }
+            return step({ title: "Criar personagem · Treinos por Inteligência", back,
+                content: checklist("Treinos por Inteligência", "int", choices, draft.extraSkills, count),
+                save(data) { draft.extraSkills = values(data, "int"); },
                 validate() {
-                    if (draft.extraSkills.length !== extra || versatile && draft.versatile.length + Number(!!draft.versatilePower) !== 2 || !unique(guaranteedTrained())) return "Escolha os treinos indicados e complete Versátil sem repetir perícias.";
+                    if (draft.extraSkills.length !== count || !draft.extraSkills.every(key => choices.some(choice => choice.value === key))
+                        || !unique(draft.extraSkills)) return "Complete os treinos por Inteligência sem repetir perícias.";
                 },
             });
         } },
-        { show: back => originStep(catalog, draft, settings, guaranteedTrained(), general(), band(), back) },
+        { show: back => {
+            if (!raceGrants(race()).some(uuid => normalize(catalog.entries.get(uuid)?.name ?? "") === "versatil")) {
+                draft.versatile = [];
+                draft.versatilePower = "";
+                return Promise.resolve("skip" as const);
+            }
+            const powers = generalCandidates();
+            const context = benefitContext([...classTrained(), ...draft.extraSkills], false);
+            const check = benefitRestriction(powers, context);
+            const restriction: typeof check = (id, selected) => {
+                if (isWynllaPower(catalog.entries.get(id)) && !canCastArcaneClass(klass().name)) return "Requer uma magia arcana de 1º círculo.";
+                return check(id, selected);
+            };
+            const options: CardOption[] = [
+                ...skills.map(skill => ({ value: `skill:${skill.value}`, label: `Treino em ${skill.label}`, source: "Perícia", group: "skill" })),
+                ...catalogCards(powers).map(card => ({ ...card, group: "power" })),
+            ];
+            return step({ title: "Criar personagem · Versátil", back,
+                content: `<p>Escolha duas perícias ou uma perícia e um poder geral.</p>
+                    ${cardPicker("versatile", "Benefícios de Versátil", options, {
+                        selected: [...draft.versatile.map(key => `skill:${key}`), draft.versatilePower], limit: 2, groupLimits: { power: 1 },
+                    })}`,
+                setup: root => wireCardPickers(root, { versatile: restriction }),
+                save(data) {
+                    const selected = values(data, "versatile");
+                    draft.versatile = selected.filter(id => id.startsWith("skill:")).map(id => id.slice(6));
+                    draft.versatilePower = selected.find(id => !id.startsWith("skill:")) ?? "";
+                },
+                validate(data) {
+                    const selected = values(data, "versatile");
+                    if (selected.length !== 2 || !unique(selected) || !draft.versatile.length
+                        || !selected.every(id => options.some(option => option.value === id) && !restriction(id, new Set(selected)))) return "Escolha duas perícias ou uma perícia e um poder geral.";
+                },
+            });
+        } },
+        { show: back => originStep(catalog, draft, settings, benefitContext(guaranteedTrained()), generalCandidates(), general(), classPlan().choices, band(), back) },
         { show: back => duploSpellStep(catalog, draft, klass().name, back) },
+        { show: back => specialOriginStep(catalog, origin().fixed && band()?.originLimit !== 0 ? origin().name : "",
+            benefitContext([...guaranteedTrained(), ...draft.originTrained]), draft.specialOrigin, back, choice => { draft.specialOrigin = choice; }) },
+        { show: back => {
+            const trained = [...guaranteedTrained(), ...draft.originTrained];
+            if (!trained.includes("ofic")) { delete draft.trade; return Promise.resolve("skip" as const); }
+            const available = excluding(originTrades, trained);
+            return step({ title: "Criar personagem · Ofício", back,
+                content: `${select("trade", "Ofício do treinamento", available, draft.trade ?? "", { placeholder: "Outro ofício" })}
+                    <label>Nome de outro ofício<input name="customTrade" maxlength="50" value="${escapeHtml(draft.trade?.startsWith("trade:") ? draft.trade.slice(6) : "")}"></label>`,
+                save(data) {
+                    const custom = value(data, "customTrade").trim();
+                    draft.trade = value(data, "trade") || (custom ? tradeSkill(custom) : "");
+                },
+                validate() { if (!draft.trade || trained.includes(draft.trade)) return "Escolha um ofício em que ainda não seja treinado."; },
+            });
+        } },
         { show: back => deityStep(catalog, draft, klass(), back) },
         { show: back => {
             const { slots, defaults } = equipmentKit();
@@ -318,37 +385,62 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
     ];
 }
 
-function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationSettings, trained: string[], general: CatalogEntry[], band: ReturnType<typeof ageBand>, back: boolean) {
+function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationSettings, context: BenefitContext, generalCandidates: CatalogEntry[], general: CatalogEntry[], classSkills: string[], band: ReturnType<typeof ageBand>, back: boolean) {
     const origin = catalog.origins.get(draft.origin)!;
     const custom = draft.origin === CUSTOM_ORIGIN;
-    const slots = band?.originLimit ?? (origin.regional ? 1 : 2);
+    const slots = band?.originLimit ?? (origin.fixed ? 1 : 2);
     const complicationCount = band?.name === "Adulto" ? Number(draft.adultChoice) : band?.complications ?? 0;
     const ageOptions = catalog.list(entry => entry.uuid.startsWith("age:"));
-    const powers = custom ? [...general] : origin.powers.map(id => catalog.entries.get(id)!).filter(Boolean);
-    if (normalize(origin.name) === "soldado") powers.push(...general.filter(entry => normalize(entry.subtype) === "combate"));
-    const regionalWynlla = WYNLLA_ORIGINS.has(normalize(origin.name)) ? general.find(isWynllaPower) : undefined;
-    if (regionalWynlla && !powers.some(entry => entry.uuid === regionalWynlla.uuid)) powers.push(regionalWynlla);
-    const originSkills = excluding(custom ? skills : matching(skills, origin.skills), trained);
-    const distinctPowers = [...new Map(powers.map(power => [power.uuid, power])).values()];
+    const namedPowers = origin.powers.map(id => catalog.entries.get(id)!).filter(Boolean);
+    const heranca = normalize(origin.name) === "herdeiro" ? namedPowers.find(power => normalize(power.name) === "heranca") : undefined;
+    const groupPowers = origin.group ? generalCandidates.filter(entry => normalize(entry.subtype) === origin.group) : [];
+    const regionalWynlla = WYNLLA_ORIGINS.has(normalize(origin.name)) ? generalCandidates.find(isWynllaPower) : undefined;
+    const powers = custom || origin.assigned ? generalCandidates : [...namedPowers, ...groupPowers, ...(regionalWynlla ? [regionalWynlla] : [])];
+    const distinctPowers = [...new Map(powers.map(power => [normalize(power.name), power])).values()].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+    const trade = specifiedOriginTrade[normalize(origin.name)];
+    const originSkills = custom || origin.assigned ? skills : matching(skills, origin.skills)
+        .map(skill => skill.value === "ofic" && trade ? { value: trade, label: skillLabel(trade) } : skill);
+    const groupLimits: Record<string, number> = origin.assigned ? { skill: 1, power: 1 } : custom ? { skill: 1 } : origin.group ? { category: 1 } : {};
     const originChoices: CardOption[] = [
-        ...entryOptions(distinctPowers).map(option => ({
-            ...entryCard(option, catalog.entries.get(option.value)),
-            unavailable: option.value === regionalWynlla?.uuid && !draft.nativeWynlla,
+        ...distinctPowers.map(power => ({
+            ...entryCard({ value: power.uuid, label: power.name, source: power.source }, power),
+            group: origin.group && !origin.powers.includes(power.uuid) && normalize(power.subtype) === origin.group ? "category" : "power",
         })),
-        ...originSkills.map(skill => ({ ...skill, value: `skill:${skill.value}`, label: `Treino em ${skill.label}` })),
+        ...originSkills.map(skill => ({ ...skill, value: `skill:${skill.value}`, label: `Treino em ${skill.label}`, source: "Perícia", group: "skill" })),
+        ...(heranca && slots === 2 ? [{ value: HERANCA_EXTRA, label: "Herança (segunda escolha)", source: heranca.source,
+            description: "Aumenta o limite de preço do item herdado para T$ 2.000." }] : []),
     ];
-    const slotsToChoose = origin.regional ? 0 : slots;
+    const slotsToChoose = origin.fixed ? 0 : slots;
+    const fixedText = origin.fixed ? namedPowers.map(entry => {
+        const text = descriptionText(entry.system.description?.value).split(/\bItens\./i)[0];
+        return text.split(/\bBenef[ií]cios?[.:]\s*/i).at(-1) ?? "";
+    }).filter(Boolean).join("\n\n") : "";
+    const fixedSkills = slots && origin.fixed ? fixedOriginSkills(fixedText, skills) : [];
+    const replacementSkills = excluding(classSkills.length ? matching(skills, classSkills) : skills, [...context.trained, ...fixedSkills]);
+    const replacements = Math.min(replacementSkills.length, fixedSkills.filter(key => context.trained.includes(key)).length);
+    const checkPower = benefitRestriction(distinctPowers, context);
+    let native = draft.nativeWynlla;
+    const restriction: typeof checkPower = (id, selected) => {
+        if (id === HERANCA_EXTRA && !selected.has(heranca?.uuid ?? "")) return "Escolha Herança antes de dobrar o limite.";
+        if (id === regionalWynlla?.uuid && !native) return "Requer que o personagem seja nativo de Wynlla.";
+        if (!(id === regionalWynlla?.uuid && native) && isWynllaPower(catalog.entries.get(id))
+            && !canCastArcaneClass(context.className)) return "Requer uma magia arcana de 1º círculo.";
+        return checkPower(id, selected);
+    };
     const duplo = Boolean(slots && isDuploFeerico(origin.name));
     const duploOptions = duplo ? duploAbilities(catalog, catalog.entries.get(draft.initial)!.name, draft.initialDecisions.path) : [];
     const originBenefit = () => {
         if (duplo) return `<p>Escolha uma habilidade de 1º nível de outra classe.</p>
             ${cardPicker("duploAbility", "Habilidade de classe", duploOptions.map(option => option.card), draft.duploAbility?.id ?? "")}`;
-        if (slotsToChoose) return cardPicker("originBenefit", "Benefícios da origem", originChoices, { selected: draft.originBenefits, limit: slotsToChoose });
-        return slots ? "<p>O benefício regional consta no item de origem.</p>" : "<p>A faixa etária tem zero benefícios de origem.</p>";
+        if (slotsToChoose) return `${origin.assigned ? "<p>Selecione os benefícios indicados pelo mestre. Lembranças Graduais é concedido pela origem.</p>" : ""}
+            ${cardPicker("originBenefit", "Benefícios da origem", originChoices, { selected: draft.originBenefits, limit: slotsToChoose, groupLimits })}`;
+        if (!slots) return "<p>A faixa etária tem zero benefícios de origem.</p>";
+        return `${fixedText.split("\n\n").map(paragraph => `<p>${escapeHtml(paragraph)}</p>`).join("")}
+            ${checklist("Substitua os treinos repetidos por perícias de classe", "originReplacement", replacementSkills, draft.originTrained, replacements)}`;
     };
     const standardComplications = catalog.list(entry => entry.category === "complicacao" && !entry.uuid.startsWith("age:") && (!entry.subtype || normalize(entry.subtype) === normalize(catalog.entries.get(draft.initial)?.name ?? "")));
     return step({ title: "Criar personagem · Benefícios da origem", back,
-        content: `<p><strong>${escapeHtml(origin.name)}</strong>${origin.regional && slots ? ` · ${escapeHtml(origin.source)}` : ""}</p>
+        content: `<p><strong>${escapeHtml(origin.name)}</strong>${origin.fixed && slots ? ` · ${escapeHtml(origin.source)}` : ""}</p>
             ${regionalWynlla && slotsToChoose ? `<label class="t20-wynlla-native"><input type="checkbox" name="nativeWynlla"${draft.nativeWynlla ? " checked" : ""}> Nativo de Wynlla</label>` : ""}
             ${originBenefit()}
             ${band?.name === "Adulto" ? `<label><input type="checkbox" name="adult"${draft.adultChoice ? " checked" : ""}> Escolher um poder geral com uma complicação de idade</label>` : ""}
@@ -357,14 +449,10 @@ function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationS
             ${settings.complications ? `${select("complication", "Complicação padrão (opcional)", entryOptions(standardComplications), draft.complication, { search: true })}${select("complicationPower", "Poder geral da complicação padrão", entryOptions(general), draft.complicationPower, { search: true })}` : ""}`,
         setup(root) {
             const nativeWynlla = root.querySelector<HTMLInputElement>("[name=nativeWynlla]");
-            if (nativeWynlla && regionalWynlla) {
-                const input = Array.from(root.querySelectorAll<HTMLInputElement>('[name="originBenefit"]')).find(field => field.value === regionalWynlla.uuid);
-                nativeWynlla.addEventListener("change", () => {
-                    input?.closest(".builder-card")?.toggleAttribute("data-card-unavailable", !nativeWynlla.checked);
-                    if (input && !nativeWynlla.checked) input.checked = false;
-                    root.querySelector("[data-card-search]")?.dispatchEvent(new Event("input"));
-                });
-            }
+            nativeWynlla?.addEventListener("change", () => {
+                native = nativeWynlla.checked;
+                root.querySelector("[data-card-search]")?.dispatchEvent(new Event("input"));
+            });
             const adult = root.querySelector<HTMLInputElement>("[name=adult]");
             if (adult) {
                 const sync = () => {
@@ -373,12 +461,16 @@ function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationS
                 adult.addEventListener("change", sync);
                 sync();
             }
-            return wireCardPickers(root);
+            return wireCardPickers(root, { originBenefit: restriction });
         },
         save(data) {
             draft.originBenefits = values(data, "originBenefit");
             draft.nativeWynlla = data.has("nativeWynlla");
-            draft.originPowers = origin.regional && slots ? [...origin.powers] : draft.originBenefits.filter(id => !id.startsWith("skill:"));
+            const selectedPowers = draft.originBenefits.filter(id => !id.startsWith("skill:") && id !== HERANCA_EXTRA);
+            draft.originPowers = slots && (origin.fixed || origin.assigned)
+                ? [...origin.powers, ...fixedOriginGrants(catalog, origin.name), ...selectedPowers] : selectedPowers;
+            draft.originTrained = [...fixedSkills.filter(key => !context.trained.includes(key)), ...values(data, "originReplacement"),
+                ...draft.originBenefits.filter(id => id.startsWith("skill:")).map(id => id.slice(6))];
             const borrowed = duploOptions.find(option => option.id === value(data, "duploAbility"));
             if (draft.duploAbility?.id !== borrowed?.id) draft.duploSpell = undefined;
             draft.duploAbility = borrowed;
@@ -388,12 +480,16 @@ function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationS
             draft.complication = value(data, "complication");
             draft.complicationPower = draft.complication ? value(data, "complicationPower") : "";
         },
-        validate() {
+        validate(data) {
             if (duplo && !draft.duploAbility) return "Escolha uma habilidade de 1º nível de outra classe.";
             if (draft.originBenefits.length !== slotsToChoose) return `Escolha ${slotsToChoose} ${slotsToChoose === 1 ? "benefício" : "benefícios"} da origem.`;
-            if (regionalWynlla && draft.originPowers.includes(regionalWynlla.uuid) && !draft.nativeWynlla) return "Essa origem oferece Presente de Wynlla a personagens nativos da região.";
-            if (custom && slots === 2 && !draft.originPowers.length) return "A origem Personalizada exige dois poderes ou um poder e uma perícia.";
-            if (normalize(origin.name) === "soldado" && draft.originPowers.filter(id => normalize(catalog.entries.get(id)?.subtype ?? "") === "combate").length > 1) return "Soldado concede até um poder de combate.";
+            const selected = new Set(draft.originBenefits);
+            const picked = originChoices.filter(option => selected.has(option.value));
+            if (picked.length !== slotsToChoose || picked.some(option => restriction(option.value, selected))) return "Escolha benefícios disponíveis para o personagem.";
+            if (Object.entries(groupLimits).some(([group, limit]) => picked.filter(option => option.group === group).length > limit)) return "Respeite o limite de cada tipo de benefício da origem.";
+            const replacement = values(data, "originReplacement");
+            if (replacement.length !== replacements || !unique(replacement)
+                || replacement.some(key => !replacementSkills.some(skill => skill.value === key))) return "Escolha perícias de classe para substituir os treinos repetidos.";
             if (draft.ageComplications.length !== (band?.name === "Adulto" ? Number(draft.adultChoice) : complicationCount)) return "Escolha as complicações de idade indicadas.";
             if (draft.adultChoice && !draft.adultPower || draft.complication && !draft.complicationPower) return "Escolha o poder geral correspondente à complicação.";
             const chosen = [...draft.originPowers, draft.versatilePower, draft.adultPower, draft.complicationPower].filter(Boolean);
@@ -455,8 +551,16 @@ export async function openCharacterCreator(): Promise<void> {
     await catalog.load();
     const draft = initialDraft(settings.attributeMethod);
     const stock = catalog.list(entry => ["arma", "equipamento", "consumivel", "tesouro"].includes(entry.type));
-    const equipmentKit = () => equipmentForClass(stock, catalog.entries.get(draft.initial)!.name,
-        draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!)), catalog.origins.get(draft.origin)!.name);
+    const equipmentKit = () => {
+        const kit = equipmentForClass(stock, catalog.entries.get(draft.initial)!.name,
+            draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!)), catalog.origins.get(draft.origin)!.name);
+        if (draft.originPowers.some(id => normalize(catalog.entries.get(id)?.name ?? "") === "heranca")) {
+            const limit = draft.originBenefits.includes(HERANCA_EXTRA) ? 200_000 : 100_000;
+            const entries = stock.filter(entry => isStartingEquipment(entry) && (itemPrice(entry) ?? Infinity) <= limit);
+            if (entries.length) kit.slots.push({ key: "heranca", label: `Item herdado (até ${tibar(limit)})`, entries });
+        }
+        return kit;
+    };
     if (!await walk(initialSteps(catalog, draft, settings, stock, equipmentKit))) return;
     const race = catalog.entries.get(draft.race)!;
     const band = settings.variedAges ? ageBand(Number(draft.age), race.name) : undefined;
@@ -465,16 +569,23 @@ export async function openCharacterCreator(): Promise<void> {
     const deity = catalog.deities.get(draft.deity)?.minor;
     const racials = raceGrants(race);
     const plans = new Map<string, number>([[draft.initial, 1]]);
-    const ids = new Set([...racials, ...draft.originPowers, draft.duploAbility?.id ?? "", draft.duploSpell ?? "", draft.versatilePower, ...draft.ageComplications, draft.adultPower, draft.complication, draft.complicationPower, ...draft.granted,
+    const extraOriginItems = draft.specialOrigin && !["boticario", "espiao"].includes(draft.specialOrigin.origin)
+        ? draft.specialOrigin.picks.filter(id => catalog.entries.has(id)) : [];
+    const ids = new Set([...racials, ...draft.originPowers, ...extraOriginItems, draft.duploAbility?.id ?? "", draft.duploSpell ?? "", draft.versatilePower, ...draft.ageComplications, draft.adultPower, draft.complication, draft.complicationPower, ...draft.granted,
         ...classAbilities(catalog, initial.name, 1), ...classDecisionItems(draft.initialDecisions)].filter(Boolean));
     const attrs = Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, draft.traits[key] + (Number(race.system.atributos?.[key]) || 0)
         + Number(draft.racial.includes(key)) + (band?.attributes?.[key] ?? 0) + Number(draft.aspiranteAttribute === key)]));
     const increases: Record<string, number> = {};
     const classPlan = initialClassSkills(initial);
-    const trained = new Set([...classPlan.fixed, ...classDecisionTraining(catalog, draft.initialDecisions), ...draft.classSkills, ...draft.alternatives, ...draft.extraSkills, ...draft.versatile, ...draft.originBenefits.filter(id => id.startsWith("skill:")).map(id => id.slice(6))]);
+    const trained = new Set([...classPlan.fixed, ...classDecisionTraining(catalog, draft.initialDecisions), ...draft.classSkills, ...draft.alternatives, ...draft.extraSkills, ...draft.versatile, ...draft.originTrained]);
+    if (draft.trade && trained.delete("ofic")) trained.add(draft.trade);
     if (draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!))) trained.add("guer");
     const spellTraditions = new Map<string, "arc" | "div">();
     const spellClasses = new Map<string, string>();
+    for (const id of [...draft.originPowers, ...extraOriginItems]) {
+        const spell = catalog.entries.get(id);
+        if (spell?.type === "magia") spellTraditions.set(id, spell.category === "div" ? "div" : "arc");
+    }
     if (draft.duploSpell && draft.duploAbility?.casting) {
         spellTraditions.set(draft.duploSpell, draft.duploAbility.casting.type);
         spellClasses.set(draft.duploSpell, normalize(draft.duploAbility.className));
@@ -600,7 +711,7 @@ export async function openCharacterCreator(): Promise<void> {
                     <div><dt>Dinheiro restante</dt><dd>${tibar(account().balance)}</dd></div>
                 </dl>
                 <p>${escapeHtml([...plans].map(([id, count]) => `${catalog.entries.get(id)!.name} ${count}`).join(" · "))}</p>
-                <p>${escapeHtml([...trained].map(key => skills.find(skill => skill.value === key)?.label ?? key).join(", "))}</p>
+                <p>${escapeHtml([...trained].map(skillLabel).join(", "))}</p>
                 <p>${escapeHtml([...ids].map(id => catalog.entries.get(id)?.name).filter(Boolean).join(" · "))}</p>
                 ${suspended ? `<p>${escapeHtml(catalog.entries.get(draft.complicationPower)?.name)} ficará suspenso até a classe da complicação atingir metade dos níveis da ficha.</p>` : ""}`,
             });
@@ -668,6 +779,21 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
     const grants = await Promise.all([...sourceIds].map(async ([id, localId]) => {
         const item = await catalog.item(id);
         item._id = localId;
+        const special = draft.specialOrigin;
+        if (special?.picks.includes(id) && item.type === "magia" && item.system.resistencia) {
+            item.system.resistencia.atributo = special.origin === "estudante da academia" ? "int"
+                : special.origin === "tamalu" ? "sab" : special.attribute ?? item.system.resistencia.atributo;
+        }
+        if (special && origin.powers.includes(id) && origin.fixed) {
+            const summary = specialOriginSummary(catalog, special);
+            item.flags = { ...item.flags, [MODULE_ID]: { ...item.flags?.[MODULE_ID], originBenefit: special } };
+            if (summary) item.system.description = { ...item.system.description, value: `${item.system.description?.value ?? ""}<p>${escapeHtml(summary)}</p>` };
+            if (special.origin === "espiao") {
+                const chosenSkill = special.picks[0];
+                const label = skills.find(skill => skill.value === chosenSkill)?.label;
+                item.system.description.value += `<p>${escapeHtml(label)} pode usar Carisma como atributo-chave.</p>`;
+            }
+        }
         if (draft.duploAbility?.id === id) applyDuploAbility(item, draft.duploAbility);
         if (draft.duploSpell === id && draft.duploAbility?.casting && item.system.resistencia) {
             item.system.resistencia.atributo = draft.duploAbility.casting.attribute;
@@ -718,6 +844,7 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
         } },
         system: { detalhes: { raca: race.name, origem: origin.name, divindade: deity?.name ?? "" },
             atributos: Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, { base: draft.traits[key] + (band?.attributes?.[key] ?? 0) + (increases[key] ?? 0), racial: Number(race.system.atributos?.[key] ?? 0) + Number(draft.racial.includes(key)) }])),
+            ...(draft.specialOrigin?.origin === "espiao" ? { pericias: { [draft.specialOrigin.picks[0]]: { atributo: "car" } } } : {}),
             tracos: { tamanho: size, profArmas: { value: MARTIAL_CLASSES.has(className) ? ["simples", "marcial"] : ["simples"], ...(deserter ? { custom: "Espada bastarda" } : {}) },
                 profArmaduras: { value: [...new Set([...(HEAVY_CLASSES.has(className) ? ["lev", "pes", "esc"] : ["arcanista", "lutador"].includes(className) ? [] : ["lev"]), ...(deserter ? ["esc"] : [])])] } },
         }, items: [raceItem, ...classes], effects: ageEffect(band),
@@ -725,8 +852,15 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
     return { actorSource, grants, deityItem };
 }
 
-function skillTraining(trained: Set<string>): Record<string, boolean> {
-    return Object.fromEntries([...trained].map(key => [`system.pericias.${key}.treinado`, true]));
+function skillTraining(trained: Set<string>): Record<string, unknown> {
+    const updates: Record<string, unknown> = {};
+    let custom = 0;
+    for (const key of trained) {
+        if (key.startsWith("trade:")) {
+            updates[`system.pericias.ofi${++custom}`] = { label: `Ofício: ${key.slice(6)}`, atributo: "int", custom: true, st: true, treinado: true };
+        } else updates[`system.pericias.${key}.treinado`] = true;
+    }
+    return updates;
 }
 
 function predictedDefense(assembly: CharacterAssembly, trained: Set<string>, aspiranteAttribute: string): number | undefined {

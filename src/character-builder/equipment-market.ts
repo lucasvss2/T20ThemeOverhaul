@@ -7,9 +7,17 @@ import { bookPrice } from "./equipment-prices";
 // Jogo do Ano, tabela 3-1 (p. 140). Valores em tibares de prata.
 const STARTING_MONEY = [0, 0, 300, 600, 1000, 2000, 3000, 5000, 7000, 10000, 13000, 19000, 27000, 36000, 49000, 66000, 88000, 110000, 150000, 200000, 260000];
 const currency = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
-export const tibar = (cents: number) => `T$ ${currency.format(cents / 100)}`;
 export const startingFunds = (level: number, roll: number, multiplier: number) => Math.round((level === 1 ? roll : STARTING_MONEY[level]) * multiplier * 100);
 export const startingCoins = (cents: number) => ({ tp: Math.floor(cents / 100), tc: (cents % 100) / 10 });
+
+export function tibar(cents: number): string {
+    const { tp, tc } = startingCoins(Math.abs(cents));
+    const silver = tp || !tc ? `T$ ${currency.format(tp)}` : "";
+    const copper = tc ? `${currency.format(tc)} TC` : "";
+    const amount = [silver, copper].filter(Boolean).join(" e ");
+    if (cents >= 0) return amount;
+    return silver && copper ? `−(${amount})` : `−${amount}`;
+}
 
 export interface EquipmentLine {
     key: string;
@@ -103,10 +111,11 @@ export function equipmentSummary(entry: CatalogEntry): string {
 export interface StartingSlot { key: string; label: string; entries: CatalogEntry[] }
 
 const originItems: Record<string, Array<string | [string, number]>> = {
-    acolito: ["Símbolo Sagrado", "Traje de sacerdote"], artesao: ["Instrumentos de Ofício"], assistente: ["Instrumentos de Ofício"],
+    acolito: ["Símbolo Sagrado", "Traje de sacerdote"], artesao: ["Instrumentos de Ofício"], "assistente de laboratorio": ["Instrumentos de Ofício"],
     batedor: ["Barraca", "Equipamento de Viagem"], capanga: ["Tatuagem"], charlatao: ["Estojo de Disfarces", "Joia falsificada"],
     circense: ["Três bolas coloridas para malabarismo"], curandeiro: [["Bálsamo restaurador", 2], "Maleta de Medicamentos"],
     eremita: ["Barraca", "Equipamento de Viagem"], escravo: ["Algemas", "Maça"], estudioso: ["Coleção de Livros"],
+    fazendeiro: ["Carroça", "Lança", ["Ração de viagem", 10], "Animal Comum"], aristocrata: ["Traje da corte"],
     forasteiro: ["Equipamento de Viagem", "Instrumento musical exótico", "Traje estrangeiro"], gladiador: ["Item Admirador"],
     guarda: ["Apito", "Insígnia de milícia"], herdeiro: ["Anel de sinete"],
     "heroi campones": ["Carroça", "Lança", ["Ração de viagem", 10], "Animal Comum"], marujo: ["Corda (10m)"],
@@ -128,7 +137,7 @@ export function equipmentForClass(stock: CatalogEntry[], className: string, extr
         "amigo dos animais": named("Cão de caça", "Cavalo", "Pônei", "Trobo"), artista: named("Estojo de Disfarces", "Instrumento Musical"),
         capanga: simple.filter(entry => meleeTable.has(normalize(entry.name))), criminoso: named("Estojo de Disfarces", "Gazua"),
         gladiador: [...martial, ...core.filter(entry => weaponProficiency(entry) === "exotica")],
-        guarda: martial, membro: [...named("Instrumentos de Ofício"), ...simple],
+        guarda: martial, "membro de guilda": named("Gazua", "Instrumentos de Ofício"),
         selvagem: simple, soldado: martial, trabalhador: named("Maça", "Lança"),
     };
     const slots = [

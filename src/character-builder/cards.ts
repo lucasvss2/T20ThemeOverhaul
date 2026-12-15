@@ -6,6 +6,7 @@ export interface CardOption extends Option {
     name?: string;
     description?: string;
     unavailable?: boolean;
+    group?: string;
 }
 
 export function descriptionText(html: string | undefined): string {
@@ -14,7 +15,8 @@ export function descriptionText(html: string | undefined): string {
     template.innerHTML = html;
     for (const element of template.content.querySelectorAll("script, style")) element.remove();
     for (const element of template.content.querySelectorAll("br, p, div, li, h1, h2, h3, h4, tr")) element.after("\n");
-    return template.content.textContent?.split(/\n+/).map(line => line.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n\n") ?? "";
+    return template.content.textContent?.replace(/@(?:UUID|Compendium|Item|JournalEntry)\[[^\]]+\](?:\{([^}]+)\})?/g, (_link, label) => label ?? "")
+        .split(/\n+/).map(line => line.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n\n") ?? "";
 }
 
 export function entryCard(option: Option, entry: CatalogEntry | undefined): CardOption {
@@ -23,13 +25,25 @@ export function entryCard(option: Option, entry: CatalogEntry | undefined): Card
     return { ...option, name: entry?.name, description: [stats, description].filter(Boolean).join("\n\n") };
 }
 
-export function cardPicker(name: string, label: string, options: CardOption[], selection: string | { selected: readonly string[]; limit: number }): string {
+export function cardPicker(name: string, label: string, options: CardOption[], selection: string | { selected: readonly string[]; limit: number; groupLimits?: Record<string, number> }): string {
     const id = `t20-build-${name}-preview`;
     const multiple = typeof selection !== "string";
-    const selected = new Set(multiple
-        ? selection.selected.filter(value => options.some(option => option.value === value && !option.unavailable)).slice(0, selection.limit)
-        : [selection]);
-    const cards = options.map((option, index) => `<article class="builder-card" data-card-name="${escapeHtml(normalize(option.name ?? option.label))}"${option.unavailable ? " data-card-unavailable hidden" : ""}>
+    const groupLimits = multiple ? selection.groupLimits ?? {} : {};
+    const selected = new Set<string>();
+    if (multiple) {
+        const counts = new Map<string, number>();
+        for (const value of selection.selected) {
+            if (selected.size >= selection.limit) break;
+            const option = options.find(option => option.value === value && !option.unavailable);
+            if (!option || selected.has(value)) continue;
+            const group = option.group ?? "";
+            const count = counts.get(group) ?? 0;
+            if (count >= (groupLimits[group] ?? Infinity)) continue;
+            counts.set(group, count + 1);
+            selected.add(value);
+        }
+    } else selected.add(selection);
+    const cards = options.map((option, index) => `<article class="builder-card" data-card-name="${escapeHtml(normalize(option.name ?? option.label))}"${option.group ? ` data-card-group="${escapeHtml(option.group)}" data-card-group-limit="${groupLimits[option.group] ?? ""}"` : ""}${option.unavailable ? " data-card-unavailable hidden" : ""}>
         <label class="builder-card-choice">
             <input type="${multiple ? "checkbox" : "radio"}" name="${escapeHtml(name)}" value="${escapeHtml(option.value)}" aria-label="${escapeHtml(option.label)}" aria-describedby="${id}-source-${index} ${id}-description-${index}"${selected.has(option.value) ? " checked" : ""}${option.unavailable ? " disabled" : ""}>
             <span class="builder-card-title" data-card-text>${escapeHtml(option.label)}</span>
@@ -51,12 +65,15 @@ export function cardPicker(name: string, label: string, options: CardOption[], s
     </section>`;
 }
 
-export function wireCardPickers(root: HTMLElement): () => void {
-    const cleanups = Array.from(root.querySelectorAll<HTMLElement>(".builder-card-picker"), wirePicker);
+type CardRestriction = (value: string, selected: ReadonlySet<string>) => string | undefined;
+
+export function wireCardPickers(root: HTMLElement, restrictions: Record<string, CardRestriction> = {}): () => void {
+    const cleanups = Array.from(root.querySelectorAll<HTMLElement>(".builder-card-picker"),
+        picker => wirePicker(picker, restrictions[picker.querySelector<HTMLInputElement>(".builder-card-choice input")?.name ?? ""]));
     return () => cleanups.forEach(cleanup => cleanup());
 }
 
-function wirePicker(picker: HTMLElement): () => void {
+function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => void {
     const search = picker.querySelector<HTMLInputElement>("[data-card-search]")!;
     const grid = picker.querySelector<HTMLElement>(".builder-card-grid")!;
     const empty = picker.querySelector<HTMLElement>("[data-card-empty]")!;
@@ -71,6 +88,7 @@ function wirePicker(picker: HTMLElement): () => void {
         fields: Array.from(element.querySelectorAll<HTMLElement>("[data-card-text]")),
         more: element.querySelector<HTMLButtonElement>(".builder-card-more")!,
         input: element.querySelector<HTMLInputElement>("input")!,
+        description: element.querySelector(".builder-card-description")?.textContent ?? "",
     }));
     type Card = typeof cards[number];
     let active: Card | undefined;
@@ -81,11 +99,34 @@ function wirePicker(picker: HTMLElement): () => void {
 
     function syncSelection(): void {
         if (!counter) return;
-        const count = cards.filter(card => card.input.checked).length;
+        if (restriction) {
+            const checked = cards.filter(card => card.input.checked);
+            const selected = new Set(checked.map(card => card.input.value));
+            let previousCount: number;
+            do {
+                previousCount = selected.size;
+                for (const { input } of checked) {
+                    if (selected.has(input.value) && restriction(input.value, selected)) selected.delete(input.value);
+                }
+            } while (selected.size < previousCount);
+            for (const card of cards) {
+                const reason = restriction(card.input.value, selected);
+                card.input.checked = selected.has(card.input.value);
+                card.element.toggleAttribute("data-card-restricted", Boolean(reason));
+                const detail = [reason, card.description].filter(Boolean).join("\n\n");
+                if (card.fields[2].textContent !== detail) card.fields[2].textContent = detail;
+            }
+        }
+        const checked = cards.filter(card => card.input.checked);
+        const count = checked.length;
         const message = `${count} de ${limit} ${limit === 1 ? "selecionado" : "selecionados"}`;
         if (counter.value !== message) counter.value = message;
         for (const { input, element } of cards) {
-            input.disabled = element.hasAttribute("data-card-unavailable") || (!input.checked && count >= limit);
+            const group = element.dataset.cardGroup;
+            const groupLimit = element.dataset.cardGroupLimit;
+            const groupFull = groupLimit && checked.filter(card => card.element.dataset.cardGroup === group).length >= Number(groupLimit);
+            input.disabled = element.hasAttribute("data-card-unavailable") || element.hasAttribute("data-card-restricted")
+                || (!input.checked && (count >= limit || Boolean(groupFull)));
         }
     }
 
@@ -147,7 +188,7 @@ function wirePicker(picker: HTMLElement): () => void {
     }
 
     search.addEventListener("input", filter, options);
-    if (counter) grid.addEventListener("change", syncSelection, options);
+    if (counter) grid.addEventListener("change", () => { syncSelection(); measure(); }, options);
 
     for (const card of cards) {
         card.element.addEventListener("pointerenter", event => {
