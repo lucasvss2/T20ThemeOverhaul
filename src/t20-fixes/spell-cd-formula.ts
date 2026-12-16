@@ -22,6 +22,7 @@
 
 import { log, warn } from "@/utils/logging";
 import { getCastingAttrOverride } from "@/tradicao-perdida/index";
+import { schoolSpecialistBonus } from "@/especialista-em-escola";
 
 type ItemDataProtoLike = {
     prepareFinalAttributes?: () => void;
@@ -49,13 +50,8 @@ export function patchT20SpellCDFormula(): void {
     if (baseProto._t20CDFormulaPatched) return;
 
     baseProto.prepareFinalAttributes = function(this: {
-        parent?: {
-            isOwned?: boolean;
-            parent?: {
-                type?: string;
-                system?: Record<string, unknown>;
-            } | null;
-        };
+        parent?: FoundryItem & { isOwned?: boolean };
+        escola?: string;
         resistencia?: {
             atributo?: string;
             txt?:      string;
@@ -72,9 +68,10 @@ export function patchT20SpellCDFormula(): void {
         if (!resist.txt) return;
 
         const actorSys = actor.system ?? {};
+        const schoolBonus = schoolSpecialistBonus(actor, item, this.escola);
         if (actor.type === "npc") {
             const attrs = actorSys["attributes"] as { cd?: number } | undefined;
-            resist.cd = Number(attrs?.cd ?? 0);
+            resist.cd = Number(attrs?.cd ?? 0) + schoolBonus;
             return;
         }
 
@@ -95,7 +92,7 @@ export function patchT20SpellCDFormula(): void {
         const override = getCastingAttrOverride(actor as unknown as FoundryActor);
         if (override) castingAttr = override.attr;
         const atrVal  = Number(atrs?.[castingAttr]?.value ?? 0);
-        const bonus   = Number(resist.bonus ?? 0);
+        const bonus   = Number(resist.bonus ?? 0) + schoolBonus;
 
         if (actorCD > 0) {
             // Fórmula corrigida — actor.attributes.cd já inclui bônus de items via AE

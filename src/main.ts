@@ -45,6 +45,7 @@ import { setupVelocidade } from "./velocidade/index";
 import { setupMenteDivina } from "./mente-divina/index";
 import { setupMiasma } from "./miasma/index";
 import { patchT20SpellCDFormula } from "./t20-fixes/spell-cd-formula";
+import { setupSchoolSpecialist } from "./especialista-em-escola";
 import { patchT20WeaponUpgradeLabels } from "./t20-fixes/weapon-upgrade-always-active";
 import { setupOnUseForeignDieDano } from "./t20-fixes/onuse-foreign-die-dano";
 import { setupEstiloDisparoDano } from "./t20-fixes/estilo-disparo-dano";
@@ -191,6 +192,7 @@ Hooks.once("setup", () => {
     setupMembrosExtras();         // Membros Extras (Tormenta): 2 patas insetoides reais, ataque extra (2 PM cada) ao Agredir c/ outra arma, 1x/rodada
     setupPocoesPergaminhos();     // Poções/Pergaminhos: usar importa+conjura a magia real (compêndio pocoes-pergaminhos) + identificação (Misticismo/Visão Mística)
     setupMagimarcialista();      // Cadência, Bravado, Magificação e escolas da classe
+    setupSchoolSpecialist();
     setupAlchemy();
     setupSlipperyArea();
     setupTemeroso();

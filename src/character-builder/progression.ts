@@ -15,6 +15,7 @@ import { CLASS_DECISIONS_FLAG, classDecisionTraining, decisionData, type ClassDe
 import { ABANDONED_KNIGHT_ABILITIES, acceptsPaladins, ALMA_LIVRE, ALMA_LIVRE_FLAG, CAVALEIRO_BANDIDO, KOBOLD_TALENTS_FLAG, readAlmaLivre } from "./class-power-access";
 import { actorAttributeIncreases, attributeIncreaseItem, availableAttributeIncreases, isAttributeIncrease, LEGACY_INCREASE_LEVELS_FLAG } from "./attribute-increase";
 import { LINHAGEM_DRACONICA_ELEMENT_FLAG, readLinhagemElement, syncLinhagem } from "@/linhagem-draconica";
+import { bindSchoolSpecialist } from "@/especialista-em-escola";
 
 export const PROGRESSION_SETTING = "characterLevelRequests";
 export const LEVEL_UP_SOUND = "characterLevelUpSound";
@@ -156,6 +157,7 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
     const originalAttributes = Object.fromEntries(attributes.map(key => [`system.atributos.${key}.base`,
         Number((actor.system?.atributos?.[key] as { base?: number } | undefined)?.base ?? 0)]));
     const added = await Promise.all(ids.map(async (id, i) => ({ ...await catalog.item(id), _id: itemId(request.id, i + 1) })));
+    for (const item of added) bindSchoolSpecialist(item, choice.specialistSchool);
     const increases = actorAttributeIncreases(actor, current.level);
     if (isAttributeIncrease(catalog.entries.get(choice.power))) {
         const level = current.level + 1;
