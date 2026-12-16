@@ -5,6 +5,7 @@ import { select, step } from "@/character-builder/dialog";
 import { normalize } from "@/character-builder/rules";
 import { SCHOOLS } from "@/character-builder/spell-schools";
 import { warn } from "@/utils/logging";
+import { legacySpellPowerEffect } from "@/spell-powers";
 
 const POWER_NAME = "Especialista em Escola";
 const SCHOOL_FLAG = "spellSpecialistSchool";
@@ -124,7 +125,7 @@ export function setupSchoolSpecialist(): void {
         const getEffects = current.get;
         Object.defineProperty(proto, "validOnUseEffects", { ...current, get(this: FoundryItem) {
             const effects = getEffects.call(this) as LegacyEffect[];
-            return this.type === "magia" ? effects.filter(effect => !legacyEffect(effect)) : effects;
+            return this.type === "magia" ? effects.filter(effect => !legacyEffect(effect) && !legacySpellPowerEffect(effect)) : effects;
         } });
     });
 }

@@ -11,18 +11,24 @@ export interface UpgradeSpell {
     name?: string;
     id?: string;
     actor?: unknown;
+    flags?: FoundryItem["flags"];
     system?: { escola?: string; tipo?: string; circulo?: number; resistencia?: { atributo?: string }; ativacao?: { custo?: number } };
     validOnUseEffects?: UpgradeEffect[];
 }
 
 type Discount = (item: UpgradeSpell) => number;
-type Allowances = Array<[string, number]>;
-interface CastDiscount { allowances: Allowances; quick: boolean }
-const discounts = new Map<string, Discount>();
+type DiscountScope = "upgrades" | "spell";
+type Allowances = Array<[string, number, DiscountScope]>;
+interface CastDiscount { allowances: Allowances; quick: boolean; spellId?: string }
+const discounts = new Map<string, { evaluate: Discount; scope: DiscountScope }>();
 const preparingCast = new WeakMap<UpgradeSpell, CastDiscount>();
 const castClones = new WeakMap<UpgradeSpell, CastDiscount>();
 const displayNotes = new WeakMap<HTMLElement, HTMLParagraphElement>();
 let installed = false;
+
+export function castingSpellId(item: Pick<UpgradeSpell, "id">): string | undefined {
+    return castClones.get(item)?.spellId ?? item.id;
+}
 
 const numericCost = (input: unknown): number => {
     const value = Number(input);
@@ -39,18 +45,28 @@ function available(item: UpgradeSpell): Allowances {
     if (cast) return cast.allowances;
     if (item?.type !== "magia") return [];
     const active: Allowances = [];
-    for (const [label, getLimit] of discounts) {
-        const limit = positiveCost(getLimit(item));
-        if (limit) active.push([label, limit]);
+    for (const [label, { evaluate, scope }] of discounts) {
+        const limit = positiveCost(evaluate(item));
+        if (limit) active.push([label, limit, scope]);
     }
     return active;
+}
+
+export function spellCostReduction(total: number, upgrades: number, upgradeAllowances: readonly number[], spellAllowances: readonly number[]): number {
+    return Math.min(Math.max(0, total - 1), upgradeDiscount(upgrades, upgradeAllowances) + spellAllowances.reduce((sum, amount) => sum + positiveCost(amount), 0));
+}
+
+function reductionFor(item: UpgradeSpell, total: number, upgradeCost: number): number {
+    const allowances = available(item);
+    return spellCostReduction(total, upgradeCost, allowances.filter(([, , scope]) => scope === "upgrades").map(([, amount]) => amount),
+        allowances.filter(([, , scope]) => scope === "spell").map(([, amount]) => amount));
 }
 
 function applyDiscount(item: UpgradeSpell, cost: number): number {
     const activation = item.system?.ativacao;
     const total = positiveCost(activation?.custo);
     if (!activation || total <= 1) return 0;
-    const reduction = Math.min(upgradeDiscount(cost, available(item).map(([, allowance]) => allowance)), total - 1);
+    const reduction = reductionFor(item, total, cost);
     if (reduction > 0) activation.custo = total - reduction;
     return reduction;
 }
@@ -80,7 +96,8 @@ function displayDiscount(app: UseDialog): void {
     const form = root?.querySelector("form");
     const total = form?.querySelector<HTMLInputElement>(".total-cost .cost");
     const applied = available(app.item);
-    if (!form || !total || !applied.length || !form.querySelector(".aprimoramentos-list li input:not([type=hidden])")) return;
+    if (!form || !total || !applied.length || !applied.some(([, , scope]) => scope === "spell")
+        && !form.querySelector(".aprimoramentos-list li input:not([type=hidden])")) return;
     const { cost, cantrip } = selectedUpgrades(form);
     let note = displayNotes.get(form);
     if (!note) {
@@ -92,9 +109,12 @@ function displayDiscount(app: UseDialog): void {
     }
     const base = positiveCost(app.item.system?.ativacao?.custo);
     const before = cantrip || (!base && cost <= 0) ? 0 : Math.max(1, base + cost);
-    const reduction = Math.min(upgradeDiscount(cost, applied.map(([, amount]) => amount)), Math.max(0, before - 1));
+    const reduction = reductionFor(app.item, before, cost);
     total.value = String(before - reduction);
-    note.textContent = `${applied.map(([label]) => label).join(" e ")} · ${reduction ? `−${reduction} PM em aprimoramentos` : "desconto aplicado ao selecionar aprimoramentos"}.`;
+    const appliesToTotal = applied.some(([, , scope]) => scope === "spell");
+    const message = reduction ? `−${reduction} PM${appliesToTotal ? "" : " em aprimoramentos"}`
+        : appliesToTotal ? "desconto disponível acima de 1 PM" : "desconto aplicado ao selecionar aprimoramentos";
+    note.textContent = `${applied.map(([label]) => label).join(" e ")} · ${message}.`;
 }
 
 function updateDiscountPreview(app: UseDialog): void {
@@ -115,7 +135,7 @@ function patchCasting(): void {
         const allowances = available(this);
         if (!allowances.length) return roll.call(this, options, ...args);
         // O clone da conjuração é criado antes do primeiro await e pode perder o ID da magia conhecida.
-        preparingCast.set(this, { allowances, quick: options?.configureDialog === false });
+        preparingCast.set(this, { allowances, quick: options?.configureDialog === false, spellId: this.id });
         try { return roll.call(this, options, ...args); }
         finally { preparingCast.delete(this); }
     };
@@ -170,7 +190,15 @@ function install(): void {
 }
 
 export function registerUpgradeDiscount(label: string, discount: Discount): void {
-    discounts.set(label, discount);
+    registerDiscount(label, discount, "upgrades");
+}
+
+export function registerSpellDiscount(label: string, discount: Discount): void {
+    registerDiscount(label, discount, "spell");
+}
+
+function registerDiscount(label: string, evaluate: Discount, scope: DiscountScope): void {
+    discounts.set(label, { evaluate, scope });
     if (installed) return;
     installed = true;
     Hooks.once("ready", install);

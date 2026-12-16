@@ -3,6 +3,7 @@ import { powerMinimums } from "./choices";
 import type { Option } from "./dialog";
 import { normalize } from "./rules";
 import { tradeSkill } from "./origin-rules";
+import { spellPowerKind } from "@/spell-powers";
 
 export interface BenefitContext {
     attrs: Record<string, number>;
@@ -14,6 +15,7 @@ export interface BenefitContext {
     canCast: boolean;
     classLevel?: number;
     level?: number;
+    spellPowerAvailability?: { focus: boolean; specialization: boolean; focusLimit: number };
 }
 
 // Avalia também perícias e poderes selecionados na mesma etapa.
@@ -22,6 +24,7 @@ export function benefitRestriction(entries: CatalogEntry[], context: BenefitCont
         name: normalize(entry.name),
         repeatable: /pode escolher este poder (?:outras|mais) vezes|uma vez por patamar/i.test(entry.system.description?.value ?? ""),
         text: powerMinimums(entry),
+        spellPower: spellPowerKind(entry),
     }]));
     const trained = new Set(context.trained);
     const names = context.skills.map(skill => ({ key: skill.value, name: normalize(skill.label) }));
@@ -30,6 +33,10 @@ export function benefitRestriction(entries: CatalogEntry[], context: BenefitCont
         const power = powers.get(id);
         if (!power) return;
         if (context.known.has(power.name) && !power.repeatable) return "Poder já escolhido.";
+        const availability = context.spellPowerAvailability;
+        if (availability && power.spellPower === "focus" && !availability.focus) return "Requer uma magia que ainda possa receber Foco.";
+        if (availability && power.spellPower === "specialization" && !availability.specialization
+            && !(availability.focus && [...selected].some(other => powers.get(other)?.spellPower === "focus"))) return "Requer Foco em uma magia conhecida.";
         const requirement = normalize(power.text);
         if (!requirement) return;
         const hasSkill = (key: string) => trained.has(key) || selected.has(`skill:${key}`);

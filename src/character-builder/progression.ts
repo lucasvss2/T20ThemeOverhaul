@@ -16,6 +16,7 @@ import { ABANDONED_KNIGHT_ABILITIES, acceptsPaladins, ALMA_LIVRE, ALMA_LIVRE_FLA
 import { actorAttributeIncreases, attributeIncreaseItem, availableAttributeIncreases, isAttributeIncrease, LEGACY_INCREASE_LEVELS_FLAG } from "./attribute-increase";
 import { LINHAGEM_DRACONICA_ELEMENT_FLAG, readLinhagemElement, syncLinhagem } from "@/linhagem-draconica";
 import { bindSchoolSpecialist } from "@/especialista-em-escola";
+import { bindSpellPower, eligibleSpellPowerTargets, ownedSpellOptions, ownedSpellPowerTargets, spellPowerKind } from "@/spell-powers";
 
 export const PROGRESSION_SETTING = "characterLevelRequests";
 export const LEVEL_UP_SOUND = "characterLevelUpSound";
@@ -158,6 +159,17 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
         Number((actor.system?.atributos?.[key] as { base?: number } | undefined)?.base ?? 0)]));
     const added = await Promise.all(ids.map(async (id, i) => ({ ...await catalog.item(id), _id: itemId(request.id, i + 1) })));
     for (const item of added) bindSchoolSpecialist(item, choice.specialistSchool);
+    const spellPower = added.find(item => spellPowerKind(item));
+    const spellPowerType = spellPowerKind(spellPower);
+    if (spellPower && spellPowerType) {
+        const pendingSpells = added.flatMap((item, index) => item.type === "magia"
+            ? [{ value: ids[index], label: item.name }] : []);
+        const options = eligibleSpellPowerTargets(spellPowerType, [...ownedSpellOptions(actor), ...pendingSpells], ownedSpellPowerTargets(actor));
+        const picked = options.find(option => option.value === choice.spellPowerTarget);
+        if (!picked) throw new Error("A magia escolhida deixou de estar disponível para o poder.");
+        const pending = pendingSpells.some(spell => spell.value === picked.value);
+        bindSpellPower(spellPower, pending ? added[ids.indexOf(picked.value)]._id : picked.value);
+    }
     const increases = actorAttributeIncreases(actor, current.level);
     if (isAttributeIncrease(catalog.entries.get(choice.power))) {
         const level = current.level + 1;
@@ -330,6 +342,8 @@ async function openProgression(actor: CharacterActor, request: Request, announce
                 deity: deityName, shieldProficiency: traits?.profArmaduras?.value?.includes("esc"), canCast: spells.length > 0 },
             koboldTalentTiers: koboldTiers(actor),
             attributeIncreases: actorAttributeIncreases(actor, request.level).history,
+            knownSpellOptions: ownedSpellOptions(actor),
+            spellPowerTargets: ownedSpellPowerTargets(actor),
             necromancy: { total: necromancy.length, necromancy: necromancy.filter(item => item.system.escola === "nec").length },
             classAllowed: name => viableClass(actor, name),
         });

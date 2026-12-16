@@ -3,7 +3,7 @@ import { checkboxes, escapeHtml, select, step, walk, type Option, type Step } fr
 import { ATTRIBUTE_KEYS, ATTRIBUTES, CLASS_ABILITIES, canAdvanceClass, classPowerGroup, isPlayerClass, levelPowerGroups, normalize, spellAllowance } from "./rules";
 import { canCastArcaneClass, isWynllaPower } from "@/atlas/wynlla-rules";
 import { SCHOOLS, validSchools } from "./spell-schools";
-import { cardPicker, descriptionText, entryCard, wireCardPickers } from "./cards";
+import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
 import { classDecisionItems, classDecisionSteps, classDecisionTraining, EMPTY_CLASS_DECISIONS, lineageName, lineageUpgrade, recordedClassDecisions, type ClassDecisions } from "./class-decisions";
 import { ABANDONED_KNIGHT_ABILITIES, ALMA_LIVRE, almaLivreLevel, CAVALEIRO_BANDIDO, classPowerGrant, KOBOLD_TALENTS, type AlmaLivre, type ClassPowerGrant, type PowerAccess } from "./class-power-access";
 import { T20_SKILLS } from "@/hidden-test/skills";
@@ -11,6 +11,7 @@ import { tierAboveIniciante } from "@/tradicao-perdida/format";
 import { attributeIncreaseVariant, availableAttributeIncreases, isAttributeIncrease, type AttributeIncrease } from "./attribute-increase";
 import { chooseSpecialistSchool, isSchoolSpecialist, schoolSpecialistPrerequisite, type School } from "@/especialista-em-escola";
 import { spellDisplayName } from "./spell-catalog";
+import { chooseSpellPowerTarget, eligibleSpellPowerTargets, spellPowerKind, type SpellPowerTarget } from "@/spell-powers";
 
 export const entryOptions = (entries: CatalogEntry[]): Option[] => entries.map(entry => ({ value: entry.uuid, label: entry.name, source: entry.source }));
 export const value = (data: FormData, key: string): string => String(data.get(key) ?? "");
@@ -34,6 +35,7 @@ export interface LevelChoice extends ClassDecisions {
     grantedDeityPower?: string;
     koboldTalentTier?: number;
     specialistSchool?: School;
+    spellPowerTarget?: string;
 }
 
 export const playerClassEntries = (catalog: CharacterCatalog) => [...new Map(catalog.list(entry => entry.type === "classe" && isPlayerClass(entry.name))
@@ -259,6 +261,9 @@ export async function chooseLevel(args: {
     powerAccess?: PowerAccess;
     koboldTalentTiers?: readonly number[];
     attributeIncreases?: readonly AttributeIncrease[];
+    knownSpellOptions?: readonly CardOption[];
+    spellPowerTargets?: readonly SpellPowerTarget[];
+    requiredSpells?: readonly string[];
     necromancy?: { total: number; necromancy: number };
     preselected?: LevelChoice;
     classAllowed?(name: string): boolean;
@@ -355,6 +360,12 @@ export async function chooseLevel(args: {
         };
     };
     const powerName = () => normalize(catalog.entries.get(choice.power)?.name ?? "");
+    const knownSpellOptions = args.knownSpellOptions ?? [];
+    const bindings = args.spellPowerTargets ?? [];
+    const learnedOptions = () => spellCards(learnedSpells(choice).flatMap(id => {
+        const entry = catalog.entries.get(id);
+        return entry ? [entry] : [];
+    }));
     const specialistStep = (picks: () => string[]): Step => ({
         show: async back => {
             if (!picks().some(id => isSchoolSpecialist(catalog.entries.get(id)))) return "skip";
@@ -398,7 +409,7 @@ export async function chooseLevel(args: {
                     dragonElement: undefined, patron: undefined, affinity: undefined, secondaryAffinity: undefined, terrains: undefined, milestones: undefined, bonusPower: undefined, bonusSpell: undefined,
                     automaticSpells: undefined, powerSpells: undefined, castingPath: undefined, additionalAbilities: undefined, bonusAttributes: undefined,
                     grantedClassPowers: undefined, grantedDeityPower: undefined, almaLivreDonor: undefined, almaLivre: undefined, koboldTalentTier: undefined,
-                    specialistSchool: undefined });
+                    specialistSchool: undefined, spellPowerTarget: undefined });
                 save();
             },
             validate() { if (!classes.some(option => option.value === choice.classId)) return "Escolha a classe."; },
@@ -425,6 +436,8 @@ export async function chooseLevel(args: {
             choice.automaticSpells = automatic.map(entry => entry.uuid);
             const count = casting?.count ?? 0;
             const spells = casting && count ? spellList(entry => matchesSpell(entry, casting), choice.automaticSpells) : [];
+            const spellOptions = spellCards(spells);
+            const required = (args.requiredSpells ?? []).filter(id => !choice.automaticSpells?.includes(id));
             const eligibleForWynlla = args.canCastArcane || canCastArcaneClass(className()) && spells.some(spell => Number(spell.system.circulo) === 1);
             const groups = levelPowerGroups(className(), classLevel(), pathName());
             const learned = powerKnown();
@@ -432,6 +445,10 @@ export async function chooseLevel(args: {
             const eligibleIncreases = availableAttributeIncreases(catalog, args.attributeIncreases ?? [], level, args.lockPhysical);
             const prerequisite = (entry: CatalogEntry): string | undefined => {
                 if (isAttributeIncrease(entry) && !eligibleIncreases.length) return "Nenhum atributo disponível para aumentar neste patamar.";
+                const kind = spellPowerKind(entry);
+                if (kind && !eligibleSpellPowerTargets(kind, [...knownSpellOptions, ...learnedOptions(), ...spellOptions], bindings).length) {
+                    return kind === "focus" ? "Requer uma magia que ainda possa receber Foco." : "Requer Foco em uma magia conhecida.";
+                }
                 const name = normalize(entry.name);
                 if (isWynllaPower(entry) && !eligibleForWynlla) return "Requer uma magia arcana de 1º círculo.";
                 if (name.startsWith("conhecimento magico") && !casting) return "Requer que a classe deste nível conceda a habilidade de lançar magias.";
@@ -484,13 +501,14 @@ export async function chooseLevel(args: {
                 restriction,
             })), choice.power, true) : "")
                 + (raise ? '<div data-raise' + (choice.power === raise.uuid ? "" : " hidden") + '>' + select("attribute", "Atributo a aumentar", raiseOptions, choice.attribute) + '</div>' : "")
-                + (count ? cardPicker("spell", "Magias", spellCards(spells), { selected: choice.spells, limit: count }) : "")
+                + (required.length ? '<p>Inclua as magias escolhidas para Foco em Magia entre as magias aprendidas.</p>' : "")
+                + (count ? cardPicker("spell", "Magias", spellOptions, { selected: [...required, ...choice.spells], limit: count }) : "")
                 + (emperor ? checklist("Atributos de Imperador", "emperorAttribute", attributeOptions, choice.bonusAttributes ?? [], 2) : "")
                 + (automatic.length ? '<p>Magia automática · ' + escapeHtml(automatic[0].name) + '</p>' : "");
             return step({ title: title + " · Escolhas do nível", close, back,
                 confirm: extraSpell() || extraPower()?.options.some(option => !option.restriction) || powers.some(power =>
                     normalize(power.name).startsWith("conhecimento magico") || normalize(power.name) === ALMA_LIVRE
-                    || isSchoolSpecialist(power) || classPowerGrant(power.name, className(), classLevel(), level)) ? "Próximo" : "Concluir escolhas",
+                    || isSchoolSpecialist(power) || spellPowerKind(power) || classPowerGrant(power.name, className(), classLevel(), level)) ? "Próximo" : "Concluir escolhas",
                 content: content || "<p>As habilidades automáticas serão incluídas na ficha.</p>",
                 setup(root) {
                     const reveal = root.querySelector<HTMLElement>("[data-raise]");
@@ -506,6 +524,7 @@ export async function chooseLevel(args: {
                         delete choice.powerSpells;
                         delete choice.grantedClassPowers;
                         delete choice.specialistSchool;
+                        delete choice.spellPowerTarget;
                         if (!known.has(ALMA_LIVRE)) delete choice.almaLivreDonor;
                     }
                     choice.power = power;
@@ -523,11 +542,22 @@ export async function chooseLevel(args: {
                     if (count && (new Set(choice.spells).size !== count || choice.spells.some(id => !spells.some(spell => spell.uuid === id)))) {
                         return count === 1 ? "Escolha uma magia elegível." : `Escolha ${count} magias elegíveis.`;
                     }
+                    if (required.some(id => !choice.spells.includes(id))) return "Inclua as magias escolhidas para Foco em Magia.";
+                    const kind = spellPowerKind(catalog.entries.get(choice.power));
+                    if (kind && !eligibleSpellPowerTargets(kind, [...knownSpellOptions, ...learnedOptions()], bindings).length) {
+                        return kind === "focus" ? "Escolha uma magia que possa receber Foco." : "Especialização exige Foco em uma magia conhecida.";
+                    }
                     return necromancyError(choice.spells, choice.spells.length + (magicPower() ? 2 : 0));
                 },
             });
         } },
         specialistStep(() => [choice.power]),
+        { show: async back => {
+            const kind = spellPowerKind(catalog.entries.get(choice.power));
+            if (!kind) return "skip";
+            const options = eligibleSpellPowerTargets(kind, [...knownSpellOptions, ...learnedOptions()], bindings);
+            return chooseSpellPowerTarget(kind, options, title, spell => { choice.spellPowerTarget = spell; save(); }, choice.spellPowerTarget, back, close);
+        } },
         { show: async back => {
             if (powerName() !== ALMA_LIVRE) return "skip";
             return chooseAlmaLivreClass(catalog, title, donor => { choice.almaLivreDonor = donor; save(); }, choice.almaLivreDonor, back, close);
