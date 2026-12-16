@@ -1,4 +1,5 @@
 import { MODULE_ID } from "@/constants";
+import { ELEMENT_FLAG } from "@/heranca-draconica";
 import type { CatalogEntry, CharacterCatalog, ItemSource } from "./catalog";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
 import { KOBOLD_TALENTS } from "./class-power-access";
@@ -391,12 +392,7 @@ export function configureRacialItem(item: ItemSource, selection: RaceSelection, 
         const element = ELEMENTS.find(option => option.value === selection.element);
         if (key === "heranca draconica" && element) {
             detail = `Redução de ${element.label} 5`;
-            addEffect(item, ARMOR_ELEMENT, [{ key: `system.tracos.resistencias.${element.value}.bonus`, value: "5", mode: 2 }]);
-        }
-        if (key === "escamas elementais" && element) {
-            addEffect(item, "Escamas Elementais · Herança Dracônica", [
-                { key: `system.tracos.resistencias.${element.value}.bonus`, value: "5", mode: 2 },
-            ]);
+            (item.flags ??= {})[MODULE_ID] = { ...item.flags[MODULE_ID], [ELEMENT_FLAG]: element.value };
         }
         if (key === "sopro de dragao" && element) {
             detail = `Tipo de dano · ${element.label}`;

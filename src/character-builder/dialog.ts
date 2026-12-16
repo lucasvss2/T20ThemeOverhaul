@@ -70,12 +70,14 @@ export interface StepOptions {
     back?: boolean;
     backLabel?: string;
     close?: string;
+    signal?: AbortSignal;
     setup?: (root: HTMLElement) => void | (() => void);
     save?: (data: FormData) => void;
     validate?: (data: FormData) => string | undefined;
 }
 
 export async function step(options: StepOptions): Promise<"next" | "back" | "closed"> {
+    if (options.signal?.aborted) return "closed";
     ensureBuilderStyles();
     return new Promise((resolve, reject) => {
         let action: "next" | "back" | "closed" = "closed";
@@ -134,7 +136,13 @@ export async function step(options: StepOptions): Promise<"next" | "back" | "clo
                 const sheetHook = Hooks.on("renderActorSheet", restoreLayer);
                 wireControls(root);
                 const teardown = options.setup?.(root);
-                cleanup = () => { resize.disconnect(); Hooks.off("renderActorSheet", sheetHook); cancelAnimationFrame(frame); teardown?.(); };
+                const abort = () => { void app.close(); };
+                options.signal?.addEventListener("abort", abort, { once: true });
+                cleanup = () => {
+                    options.signal?.removeEventListener("abort", abort);
+                    resize.disconnect(); Hooks.off("renderActorSheet", sheetHook); cancelAnimationFrame(frame); teardown?.();
+                };
+                if (options.signal?.aborted) abort();
                 const error = root.querySelector<HTMLElement>(".builder-error")!;
                 form.addEventListener("input", () => { error.hidden = true; });
                 let closing = false;

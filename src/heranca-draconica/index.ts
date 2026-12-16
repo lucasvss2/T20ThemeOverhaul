@@ -30,7 +30,7 @@ import {
 import STYLES from "./heranca-draconica.css?inline";
 
 const STYLES_ID = "t20-draconico-styles";
-const ELEMENT_FLAG = "draconicoElement";
+export const ELEMENT_FLAG = "draconicoElement";
 
 // ── CSS ───────────────────────────────────────────────────────────────────────
 
@@ -82,14 +82,27 @@ function findItem(actor: DraconicoActor, pred: (i: ItemLike) => boolean): Foundr
     return (actor.items?.contents ?? []).find((i) => pred(i as ItemLike)) ?? null;
 }
 
-function readElement(item: FoundryItem | null): ElementKey | null {
+function readElement(item: ItemLike | null | undefined): ElementKey | null {
     if (!item) return null;
     const v = (item.flags?.[MODULE_ID] as { [k: string]: unknown } | undefined)?.[ELEMENT_FLAG];
     return isElementKey(typeof v === "string" ? v : null) ? (v as ElementKey) : null;
 }
 
 /** Remove as AEs que criamos e recria conforme estado atual dos poderes. */
-async function syncDraconico(actor: DraconicoActor): Promise<void> {
+export function draconicHeritageEffect(item: ItemLike | null | undefined, hasScales: boolean, origin = item?.uuid): Record<string, unknown> | undefined {
+    const element = readElement(item);
+    if (!element) return;
+    const rd = computeHerancaRd(hasScales);
+    return {
+        name: `Herança Dracônica — RD ${rd} (${elementLabel(element)})`,
+        icon: "icons/magic/fire/flame-burning-creature-skull.webp",
+        origin, transfer: false, disabled: false,
+        changes: buildHerancaChanges(element, rd),
+        flags: { [MODULE_ID]: { draconico: true, kind: "heranca" } },
+    };
+}
+
+export async function syncDraconico(actor: DraconicoActor): Promise<void> {
     if (actor.type !== "character") return;
 
     // Prefere a Herança que JÁ tem o elemento escolhido (robustez se houver
@@ -105,32 +118,16 @@ async function syncDraconico(actor: DraconicoActor): Promise<void> {
         .filter((id): id is string => Boolean(id));
     if (ourIds.length) await actor.deleteEmbeddedDocuments?.("ActiveEffect", ourIds, { render: false });
 
-    const toCreate: Record<string, unknown>[] = [];
-    const rd = computeHerancaRd(!!escamas);
-
-    if (heranca) {
-        const element = readElement(heranca);
-        if (element) {
-            toCreate.push({
-                name: `Herança Dracônica — RD ${rd} (${elementLabel(element)})`,
-                icon: "icons/magic/fire/flame-burning-creature-skull.webp",
-                origin: heranca.uuid,
-                transfer: false,
-                disabled: false,
-                changes: buildHerancaChanges(element, rd),
-                flags: { [MODULE_ID]: { draconico: true, kind: "heranca" } },
-            });
-        }
-    }
+    const effect = draconicHeritageEffect(heranca, Boolean(escamas));
 
     // NÃO criamos AE de +2 Defesa para Escamas Elementais: o item do compêndio
     // já carrega uma AE nativa (transfer:true) com esse bônus. Nosso papel para
     // Escamas é só elevar a RD da Herança para 10 (feito acima via computeHerancaRd).
 
-    if (toCreate.length) {
-        await actor.createEmbeddedDocuments?.("ActiveEffect", toCreate, { render: false });
+    if (effect) {
+        await actor.createEmbeddedDocuments?.("ActiveEffect", [effect], { render: false });
     }
-    log(`Dracônico sincronizado (heranca=${!!heranca}, escamas=${!!escamas}, rd=${rd}).`);
+    log(`Dracônico sincronizado (heranca=${!!heranca}, escamas=${!!escamas}).`);
 }
 
 // ── Modal de escolha do elemento ───────────────────────────────────────────────
@@ -214,13 +211,13 @@ export function setupHerancaDraconica(): void {
         const userId = args[2] as string | undefined;
         if (!isMine(userId)) return;
         if (item.parent?.type !== "character") return;
+        if ((args[1] as { t20BuilderHeritage?: boolean } | undefined)?.t20BuilderHeritage) return;
 
         if (isHerancaDraconica(item)) {
             void (async () => {
                 try {
                     await waitForAttributeDialog();
-                    const existing = (item.flags?.[MODULE_ID] as { [k: string]: unknown } | undefined)?.[ELEMENT_FLAG];
-                    if (isElementKey(typeof existing === "string" ? existing : null)) {
+                    if (readElement(item)) {
                         await syncDraconico(item.parent as DraconicoActor);
                     } else {
                         openElementModal(item);

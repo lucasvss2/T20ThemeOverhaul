@@ -72,9 +72,12 @@ function devotionFits(catalog: CharacterCatalog, key: string, context: DevotionC
     if (key === PANTHEON) return faithful.length > 0 && faithful.every(name => faithRole(name) === "clerigo");
     const deity = catalog.deities.get(key);
     if (!deity) return false;
+    const ancestry = normalize(context.race).split(/\s+-\s+|\s*\(/)[0];
+    const halfElf = ancestry === "meio-elfo";
     if (deity.minor) {
-        const eligible = faithful.length ? faithful.every(name => allowsMinorDevotee(deity.minor!, context.race, faithRole(name)))
-            : classes.some(name => allowsMinorDevotee(deity.minor!, context.race, faithRole(name)));
+        const canFollow = (name: string) => allowsMinorDevotee(deity.minor!, context.race, faithRole(name))
+            || halfElf && allowsMinorDevotee(deity.minor!, "Elfo", faithRole(name));
+        const eligible = faithful.length ? faithful.every(canFollow) : classes.some(canFollow);
         return eligible && (!faithful.some(isPaladin) || !minorPaladinTaken(key, context.actorId));
     }
     if (faithful.length) return faithful.every(name => {
@@ -83,9 +86,8 @@ function devotionFits(catalog: CharacterCatalog, key: string, context: DevotionC
         if (role === "paladino") return acceptsPaladins(deity.name);
         return true;
     });
-    const ancestry = normalize(context.race).split(/\s+-\s+|\s*\(/)[0];
     const allowed = (majorDevotees[key] ?? "*").split(" ");
-    return ancestry === "humano" || allowed.includes("*") || allowed.includes(ancestry)
+    return ancestry === "humano" || halfElf || allowed.includes("*") || allowed.includes(ancestry)
         || classes.some(name => allowed.includes(faithRole(name)));
 }
 

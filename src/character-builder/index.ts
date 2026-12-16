@@ -14,6 +14,7 @@ import { setupClassComplicationPowers } from "./complications";
 import { setupAlmaLivreSelection } from "./alma-livre";
 import { setupGolemRuntime } from "./golem-runtime";
 import { resetDuendeRoll } from "./race-steps";
+import { registerAmnesiacAssignment } from "./amnesiac";
 
 function report(error: unknown): void {
     warn("Criador de personagens", error);
@@ -64,6 +65,7 @@ export function setupCharacterBuilder(): void {
     game.settings.register(MODULE_ID, CREATION_SETTING, { scope: "world", type: Object, default: CREATION_DEFAULTS, config: false });
     registerCreationAttributeRolls();
     registerStartingMoneyRoll();
+    registerAmnesiacAssignment();
     game.settings.register(MODULE_ID, LEVEL_UP_SOUND, { scope: "world", type: String, default: DEFAULT_LEVEL_UP_SOUND, config: false });
     game.settings.registerMenu?.(MODULE_ID, "characterCreationMenu", { name: "Criador de personagens", label: "Configurar criador", icon: "fa-solid fa-sliders", restricted: true, type: CreationSettingsMenu });
     registerSkillAction({ id: "t20-character-create", label: "Criar personagem", icon: "fa-solid fa-user-plus", isVisible: () => Boolean(game.user),
