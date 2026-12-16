@@ -137,7 +137,9 @@ export function chooseAttributes(selection: AttributeSelection, options: Pick<St
             const values = Object.values(traits);
             if (points) {
                 const balance = attributePointsRemaining(values);
-                if (balance === undefined || balance < 0) return `Escolha os seis atributos usando até ${ATTRIBUTE_POINT_BUDGET} pontos.`;
+                if (balance === undefined) return "Preencha os seis atributos para continuar.";
+                if (balance !== 0) return balance > 0 ? "Distribua todos os pontos restantes para continuar."
+                    : `Ajuste os atributos para respeitar o limite de ${ATTRIBUTE_POINT_BUDGET} pontos.`;
             } else {
                 if (!selection.rolled) return "Role os atributos para obter seus seis valores.";
                 if (!usesRolledAttributes(values, selection.rolled)) return "Distribua os seis resultados da rolagem entre os atributos.";

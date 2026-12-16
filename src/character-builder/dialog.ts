@@ -140,11 +140,12 @@ export interface Step { show(back: boolean): Promise<"next" | "back" | "closed" 
 
 export async function walk(steps: Step[]): Promise<boolean> {
     let direction = 1;
-    for (let index = 0; index >= 0 && index < steps.length;) {
+    let index = 0;
+    while (index >= 0 && index < steps.length) {
         const action = await steps[index].show(index > 0);
         if (action === "closed") return false;
         if (action !== "skip") direction = action === "back" ? -1 : 1;
         index += direction;
     }
-    return true;
+    return index === steps.length;
 }

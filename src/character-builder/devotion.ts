@@ -1,5 +1,5 @@
 import { MODULE_ID } from "@/constants";
-import { allowsMinorDevotee, CETTE_OBLIGATIONS, isDivineClass, minorDeity } from "@/divindades/minor-catalog";
+import { allowsMinorDevotee, isDivineClass, minorDeity } from "@/divindades/minor-catalog";
 import { entryCard, cardPicker, wireCardPickers } from "./cards";
 import { type CharacterCatalog, type ItemSource } from "./catalog";
 import { acceptsPaladins } from "./class-power-access";
@@ -158,7 +158,9 @@ export function chooseDevotion(catalog: CharacterCatalog, available: readonly st
         if (!value) return { value, label: "Sem divindade" };
         if (value === SERVE_GOOD) return { value, label: "Servir ao Bem", description: "Sua devoção segue o Código do Herói. Você não recebe poderes concedidos." };
         if (value === PANTHEON) return { value, label: "Panteão", description: "Você cultua o Panteão e usa armas que não derramam sangue. Não recebe poderes concedidos." };
-        return entryCard({ value, label: deity?.name ?? value, source: deity?.source }, catalog.entries.get(deity?.record ?? ""));
+        const card = entryCard({ value, label: deity?.name ?? value, source: deity?.source }, catalog.entries.get(deity?.record ?? ""));
+        const minor = deity?.minor;
+        return minor ? { ...card, description: `Status divino ${minor.status}\n\nObrigações e Restrições\n${minor.obligations}` } : card;
     });
     let picked = "";
     return step({ title: `${title} · Divindade`, back, close, content: cardPicker("deity", "Divindade", options, selected), setup: wireCardPickers,
@@ -183,7 +185,7 @@ export async function chooseDevotionPowers(catalog: CharacterCatalog, key: strin
     return step({ title: `${title} · Devoção a ${devotionLabel(catalog, key)}`, back, close,
         content: `${minor ? `<p>Status divino ${minor.status} · Magias divinas até o ${minor.status}º círculo</p>
             ${classes.some(isDivineClass) ? `<p>${minor.status + 1} PM adicionais, limitados pelo nível do personagem.</p>` : ""}
-            ${key === "cette" ? `<p>${CETTE_OBLIGATIONS}</p>` : ""}` : ""}
+            <p><strong>Obrigações e Restrições</strong> · ${escapeHtml(minor.obligations)}</p>` : ""}
             ${retained.length ? `<p>Poder concedido mantido · ${retained.map(escapeHtml).join(", ")}</p>` : ""}
             ${cardPicker("granted", "Poderes concedidos", options, { selected: picked.filter(id => !kept.includes(id)), limit: count })}`,
         setup: wireCardPickers,
@@ -204,7 +206,8 @@ export async function devotionItemSource(catalog: CharacterCatalog, key: string,
     const minor = deity?.minor;
     item.name = name;
     item.system.description = { value: minor ? `<p>Status divino ${minor.status}. Um poder concedido. Magias divinas até o ${minor.status}º círculo.</p>
-        ${key === "cette" ? `<p><strong>Obrigações e Restrições.</strong> ${CETTE_OBLIGATIONS}</p><p>Símbolo sagrado. Flecha com folhas verdes. Arma preferida. Arco longo. Canalização. Qualquer.</p>` : ""}`
+        <p><strong>Obrigações e Restrições.</strong> ${escapeHtml(minor.obligations)}</p>
+        ${key === "cette" ? "<p>Símbolo sagrado. Flecha com folhas verdes. Arma preferida. Arco longo. Canalização. Qualquer.</p>" : ""}`
         : `<p>Obrigações e Restrições. Não use armas de corte ou perfuração. A arma preferida é a maça. Energia canalizada · ${energy ?? "a escolher"}.</p>` };
     item.flags = { ...item.flags, [MODULE_ID]: { ...item.flags?.[MODULE_ID], divindade: {
         nome: name, poderes: deity?.powers.map(id => catalog.entries.get(id)?.name).filter(Boolean) ?? [], powerUuids: deity?.powers ?? [], automacao: null,

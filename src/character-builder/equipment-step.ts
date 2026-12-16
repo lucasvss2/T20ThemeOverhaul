@@ -74,9 +74,10 @@ export function marketStep(stock: CatalogEntry[], slots: StartingSlot[], default
     const kit = selectedKit(slots, defaults, draft);
     const cost = (line: EquipmentLine) => equipmentLineUpgradeCost(line, equipmentLineUpgrades(line, draft));
     const account = () => equipmentAccount(funds(), kit, draft);
-    const categories = [...new Set(stock.map(equipmentCategory))].sort((a, b) => a.localeCompare(b, "pt-BR"));
-    const sources = [...new Set(stock.map(sourceBook))].filter(Boolean).sort((a, b) => a.localeCompare(b, "pt-BR"));
-    const indexed = stock.map(entry => ({ entry, search: normalize(`${entry.name} ${entry.source}`), category: equipmentCategory(entry), source: sourceBook(entry), price: itemPrice(entry) }));
+    const saleStock = stock.filter(entry => entry.category !== "material");
+    const categories = [...new Set(saleStock.map(equipmentCategory))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+    const sources = [...new Set(saleStock.map(sourceBook))].filter(Boolean).sort((a, b) => a.localeCompare(b, "pt-BR"));
+    const indexed = saleStock.map(entry => ({ entry, search: normalize(`${entry.name} ${entry.source}`), category: equipmentCategory(entry), source: sourceBook(entry), price: itemPrice(entry) }));
     return step({ title: "Criar personagem · Mercado", back, width: 880,
         content: `<section class="builder-market" aria-label="Mercado">
             <div class="builder-market-wallet">

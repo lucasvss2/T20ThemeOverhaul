@@ -145,16 +145,21 @@ button.t20-sheet-level-pending:focus-visible {
     gap: .55rem;
 }
 .t20-character-builder .builder-card-toolbar select { max-inline-size: 100%; min-inline-size: 0; }
-.t20-character-builder .builder-card-toolbar:has([data-card-sort]) {
+.t20-character-builder .builder-card-toolbar:has([data-card-sort], [data-card-power-type]) {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
 }
-.t20-character-builder .builder-card-toolbar:has([data-card-sort]) > label { min-inline-size: 0; }
+.t20-character-builder .builder-card-toolbar > label { min-inline-size: 0; }
+.t20-character-builder .builder-card-toolbar:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
 .t20-character-builder .builder-card-toolbar output {
     display: flex;
     align-items: center;
     min-height: 2.15rem;
     color: var(--builder-muted);
     font-size: .85rem;
+}
+.t20-character-builder .builder-card-toolbar:has([data-card-power-type]) output {
+    grid-column: 1 / -1;
+    min-height: 0;
 }
 .t20-character-builder .builder-body .builder-card-filter {
     grid-template-columns: auto minmax(0, 1fr);

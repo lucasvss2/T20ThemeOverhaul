@@ -12,6 +12,7 @@ import { registerStartingMoneyRoll, resetPlayerStartingMoney } from "./equipment
 import { setupMinorDevotion } from "@/divindades/minor-runtime";
 import { setupClassComplicationPowers } from "./complications";
 import { setupAlmaLivreSelection } from "./alma-livre";
+import { setupGolemRuntime } from "./golem-runtime";
 
 function report(error: unknown): void {
     warn("Criador de personagens", error);
@@ -77,4 +78,5 @@ export function setupCharacterBuilder(): void {
     setupAlmaLivreSelection();
     setupMinorDevotion();
     setupClassComplicationPowers();
+    setupGolemRuntime();
 }

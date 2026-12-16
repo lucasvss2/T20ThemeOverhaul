@@ -68,7 +68,7 @@ const ageBands: AgeBand[] = [
     { name: "Ancião", min: 80, levels: 3, complications: 4, attributes: { for: -2, des: -2, con: -2 }, lockPhysical: true },
 ];
 const doubleAge = new Set(["anao", "meio-elfo", "qareen"]);
-const fivefoldAge = new Set(["dahllan", "duende", "eiradaan", "elfo", "golem", "osteon", "satiro", "silfide"]);
+const fivefoldAge = new Set(["dahllan", "duende", "eiradaan", "elfo", "golem", "mashin", "osteon", "satiro", "silfide", "yidishan"]);
 
 export function ageBand(years: number, race: string): AgeBand | undefined {
     if (!Number.isSafeInteger(years) || years < 0) return undefined;
@@ -238,6 +238,8 @@ export function spellcastingAttribute(name: string, path = ""): Attribute {
     if (key === "arcanista" && path === "feiticeiro" || ["bardo", "magimarcialista", "usurpador", "vassalo"].includes(key)) return "car";
     return ["clerigo", "cruzado", "druida", "ermitao", "frade", "mistico"].includes(key) ? "sab" : "int";
 }
+
+export const classCanCastSpells = (name: string, level: number): boolean => level >= 1 && Boolean(spellAllowance(name, level));
 
 export function resourceAfterAdvance(current: number, oldMax: number, newMax: number): number {
     return Math.min(newMax, current + newMax - oldMax);

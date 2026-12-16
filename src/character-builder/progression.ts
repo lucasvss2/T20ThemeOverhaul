@@ -6,7 +6,8 @@ import { warn } from "@/utils/logging";
 import { CharacterCatalog, type ItemSource } from "./catalog";
 import { chooseLevel, entryOptions, learnedSpellTradition, levelGrantedItems, playerClassEntries, values, type LevelChoice } from "./choices";
 import { checkboxes, ensureBuilderStyles, step } from "./dialog";
-import { ageBand, canAdvanceClass, MAX_LEVEL, normalize, resourceAfterAdvance, spellAllowance, spellcastingAttribute } from "./rules";
+import { ageBand, canAdvanceClass, classCanCastSpells, MAX_LEVEL, normalize, resourceAfterAdvance, spellAllowance, spellcastingAttribute } from "./rules";
+import { GOLEM_SACRED_SPELL } from "./golem-builder";
 import { embedCharacterItems, type CharacterActor } from "./create";
 import { CHARACTER_SCHOOLS_FLAG, MAGIMARCIAL_SCHOOLS_FLAG, validSchools } from "./spell-schools";
 import { getDivindadeFlag, isNimbDevotionEffect, nimbDevotionEffect } from "@/divindades";
@@ -358,7 +359,7 @@ async function openProgression(actor: CharacterActor, request: Request, announce
         const metadata = actor.flags?.[MODULE_ID]?.characterCreation as { age?: number | null; ageBand?: string | null } | undefined;
         const details = actor.system?.detalhes as { raca?: string; divindade?: string } | undefined;
         const band = metadata?.ageBand && metadata.age != null ? ageBand(metadata.age, details?.raca ?? "") : undefined;
-        const known = new Set((actor.items?.contents ?? []).map(item => normalize(item.name)));
+        const known = new Set((actor.items?.contents ?? []).filter(item => item.flags?.[MODULE_ID]?.[GOLEM_SACRED_SPELL] !== true).map(item => normalize(item.name)));
         const classNames = classItems(actor).map(item => item.name);
         const flags = actor.flags?.[MODULE_ID];
         const traits = actor.system?.tracos as ProficiencyTraits | undefined;
@@ -381,7 +382,7 @@ async function openProgression(actor: CharacterActor, request: Request, announce
             schools, decisions, onSave: choice => writeDraft(request, choice),
             powerAccess: { almaLivre: readAlmaLivre(flags?.[ALMA_LIVRE_FLAG]),
                 shieldProficiency: hasShieldProficiency(traits, (actor.items?.contents ?? []).filter(item => item.type === "poder").map(item => item.name)),
-                canCast: spells.length > 0,
+                canCast: classItems(actor).some(item => classCanCastSpells(item.name, Number(item.system.niveis ?? 1))),
                 specialistSchools: ownedSpecialistSchools(actor) },
             koboldTalentTiers: koboldTiers(actor),
             attributeIncreases: actorAttributeIncreases(actor, request.level).history,

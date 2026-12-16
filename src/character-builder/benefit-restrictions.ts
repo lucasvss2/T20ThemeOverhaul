@@ -24,6 +24,7 @@ export function benefitRestriction(entries: CatalogEntry[], context: BenefitCont
         name: normalize(entry.name),
         repeatable: /pode escolher este poder (?:outras|mais) vezes|uma vez por patamar/i.test(entry.system.description?.value ?? ""),
         text: powerMinimums(entry),
+        magic: entry.category === "geral" && normalize(entry.subtype) === "magia",
         spellPower: spellPowerKind(entry),
     }]));
     const trained = new Set(context.trained);
@@ -32,6 +33,7 @@ export function benefitRestriction(entries: CatalogEntry[], context: BenefitCont
         if (id.startsWith("skill:")) return trained.has(id.slice(6)) ? "Perícia já treinada." : undefined;
         const power = powers.get(id);
         if (!power) return;
+        if (power.magic && !context.canCast) return "Requer uma classe que permita lançar magias.";
         if (context.known.has(power.name) && !power.repeatable) return "Poder já escolhido.";
         const availability = context.spellPowerAvailability;
         if (availability && power.spellPower === "focus" && !availability.focus) return "Requer uma magia que ainda possa receber Foco.";

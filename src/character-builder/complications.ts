@@ -44,6 +44,27 @@ function effectSuspended(effect: FoundryItemEffect): boolean {
     return Boolean(id && isComplicationPowerSuspended((parent as FoundryActor).items?.get(id) ?? undefined));
 }
 
+function patchUntrainedSkills(): void {
+    type Skill = { treinado?: boolean };
+    type SkillOptions = { skillData?: Skill; rollData?: Record<string, unknown>; atributo?: string };
+    interface CharacterData {
+        pericias: Record<string, Skill>;
+        parent: FoundryActor & { getRollData(): Record<string, unknown> };
+        prepareSkill(key: string, options?: SkillOptions): Skill | undefined;
+    }
+    const model = (CONFIG as unknown as { Actor?: { dataModels?: { character?: { prototype: CharacterData } } } }).Actor?.dataModels?.character?.prototype;
+    if (!model?.prepareSkill) return;
+    const prepare = model.prepareSkill;
+    model.prepareSkill = function (key, options = {}) {
+        const skill = options.skillData ?? this.pericias[key];
+        if (!skill || skill.treinado || !this.parent.items?.contents.some(item => item.type === "poder" && item.name === "Turrão")) {
+            return prepare.call(this, key, options);
+        }
+        const rollData = { ...(options.rollData ?? this.parent.getRollData()), meionivel: 0 };
+        return prepare.call(this, key, { ...options, rollData });
+    };
+}
+
 function patchDocuments(): void {
     const classes = CONFIG as unknown as {
         Item?: { documentClass?: { prototype: FoundryItem & { roll(...args: unknown[]): unknown } } };
@@ -84,7 +105,7 @@ function htmlRoot(html: unknown): HTMLElement | undefined {
 }
 
 export function setupClassComplicationPowers(): void {
-    Hooks.once("ready", patchDocuments);
+    Hooks.once("ready", () => { patchDocuments(); patchUntrainedSkills(); });
     // O diálogo nativo monta a lista de aprimoramentos diretamente a partir do ator.
     Hooks.on("renderAbilityUseDialog", (app, html) => {
         const item = (app as { item?: FoundryItem }).item;

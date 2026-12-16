@@ -1,4 +1,5 @@
 import { normalize } from "@/character-builder/rules";
+import { minorObligations } from "./minor-obligations";
 
 // Guia de Deuses Menores, pp. 5–51 e 54–55. Entradas sem ID do Guia vêm de Deuses de Arton.
 // O ID do poder distingue homônimos e corrige o subtipo inválido de Revoada de Texugos.
@@ -74,6 +75,7 @@ export interface MinorDeity {
     source: string;
     devotees: readonly string[];
     powerUuid: string;
+    obligations: string;
 }
 
 const additionalPowers: Record<string, string> = {
@@ -86,6 +88,7 @@ export const minorDeities = entries.map(([name, status, page, devotees, powerId]
     name, status, devotees: devotees.split(","),
     source: `${powerId ? "Guia de Deuses Menores" : "Deuses de Arton"}, p. ${page}`,
     powerUuid: powerId ? `Compendium.suplementos-de-arton.guia-de-deuses-menores.Item.${powerId}` : additionalPowers[name],
+    obligations: minorObligations[name],
 }));
 
 const byName = new Map(minorDeities.map(entry => [normalize(entry.name), entry]));
@@ -115,4 +118,4 @@ export function minorDevotionMana(deity: MinorDeity | undefined, level: number, 
     return deity && hasDivineClass ? Math.max(0, Math.min(level, deity.status + 1)) : 0;
 }
 
-export const CETTE_OBLIGATIONS = "Use arcos como armas empunhadas. Para atacar com outra arma, como uma arma natural, faça ao menos um ataque de arco na rodada. O paladino único pode usar Golpe Divino com arcos à distância.";
+export const CETTE_OBLIGATIONS = minorObligations.Cette;

@@ -1,6 +1,6 @@
 import { CharacterCatalog, type CatalogEntry } from "./catalog";
 import { checkboxes, escapeHtml, select, step, walk, type Option, type Step } from "./dialog";
-import { ATTRIBUTE_KEYS, ATTRIBUTES, CLASS_ABILITIES, canAdvanceClass, classPowerGroup, isPlayerClass, levelPowerGroups, normalize, spellAllowance, startingClassSkills } from "./rules";
+import { ATTRIBUTE_KEYS, ATTRIBUTES, CLASS_ABILITIES, canAdvanceClass, classCanCastSpells, classPowerGroup, isPlayerClass, levelPowerGroups, normalize, spellAllowance, startingClassSkills } from "./rules";
 import { canCastArcaneClass, isWynllaPower } from "@/atlas/wynlla-rules";
 import { SCHOOLS, validSchools } from "./spell-schools";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
@@ -165,7 +165,9 @@ export function powerOptions(catalog: CharacterCatalog, className: string, class
                 && (!access.deity || /exceto vida e paz/.test(requirement) && ["lena", "marah"].includes(normalize(access.deity)))) return false;
             return access.canCast !== false || !/\b(?:lancar|conjurar) magias\b/.test(requirement);
         });
-        const special = key === "paladino do reino" && !trained.has("nobr") ? "Requer treino em Nobreza."
+        const needsCasting = entry.category === "geral" && normalize(entry.subtype) === "magia";
+        const special = needsCasting && !(access.canCast ?? classCanCastSpells(className, classLevel)) ? "Requer uma classe que permita lançar magias."
+            : key === "paladino do reino" && !trained.has("nobr") ? "Requer treino em Nobreza."
             : key === "cavaleiro sagrado" && (!trained.has("reli") || !access.paladinDevotion) ? "Requer treino em Religião e devoção a uma divindade que aceite paladinos."
                 : key === CAVALEIRO_BANDIDO && !ABANDONED_KNIGHT_ABILITIES.every(name => learnedNames.has(name)) ? "Requer Código de Honra e Duelo."
                     : isSchoolSpecialist(entry) && !schoolSpecialistPrerequisite(known) ? "Requer o caminho do Bruxo ou do Mago."
@@ -416,7 +418,7 @@ export async function chooseLevel(args: {
     const magicPower = () => [choice.power, ...(choice.grantedClassPowers ?? [])]
         .some(id => normalize(catalog.entries.get(id)?.name ?? "").startsWith("conhecimento magico"));
     const powerAccess = (): PowerAccess => ({ ...args.powerAccess, ...(devotion ? devotionPowerAccess(catalog, devotionChoice().key) : {}),
-        canCast: !!allowed() || args.powerAccess?.canCast, almaLivre: undefined });
+        canCast: classCanCastSpells(className(), classLevel()) || args.powerAccess?.canCast === true, almaLivre: undefined });
     let almaLivrePower = "";
     const sourceLevel = () => almaLivrePower ? almaLivreLevel(level) : classLevel();
     const powerKnown = () => new Set([...known, pathName(), ...automaticLevelItems(catalog, className(), classLevel(),

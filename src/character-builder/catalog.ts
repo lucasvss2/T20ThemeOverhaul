@@ -63,6 +63,7 @@ export const CUSTOM_ORIGIN = "builder:personalizada";
 const BESTIARY_VAMPIRE = `Compendium.${MODULE_ID}.racas-bestiario.Item.32f40e123f4e2882`;
 
 const ageComplications: Array<[string, string, Record<string, number>?]> = [
+    ["Abatido", "Reduz os PV máximos em 2 por nível."],
     ["Catarata", "Sofre −5 em Percepção e Pontaria.", { perc: -5, pont: -5 }],
     ["Dedos Trêmulos", "Sofre −2 em Luta e Pontaria. Ao usar um item empunhado, role 1d4 e derrube o item se tirar 1.", { luta: -2, pont: -2 }],
     ["Definhamento", "Sofre −5 em Fortitude e em testes de manobra.", { fort: -5 }],
@@ -184,6 +185,7 @@ export class CharacterCatalog {
         for (const [name, description, penalties] of ageComplications) {
             const changes = Object.entries(penalties ?? {}).map(([key, value]) => ({ key: `system.pericias.${key}.bonus`, mode: 2, value: String(value) }));
             if (name === "Melancólico") changes.push({ key: "system.attributes.pm.bonus.nivel", mode: 2, value: "-1" });
+            if (name === "Abatido") changes.push({ key: "system.attributes.pv.bonus.nivel", mode: 2, value: "-2" });
             if (name === "Devagar, Jovem!") changes.push({ key: "system.attributes.movement.walk.bonus", mode: 2, value: "-3" });
             const effects = changes.length ? [{ name, type: "base", transfer: true, disabled: false, flags: { tormenta20: { onuse: false } }, changes }] : [];
             const entry = makeEntry(`age:${normalize(name)}`, name, "Idade", "complicacao", "Heróis de Arton, pp. 290–291", description, effects);
