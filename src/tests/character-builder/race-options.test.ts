@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogEntry, ItemSource } from "@/character-builder/catalog";
-import { racialAttributeChoiceCount, uniqueRaceOptions } from "@/character-builder/race-options";
+import { raceAttributeSummary, racialAllocationValid, racialAttributeChoiceCount, racialAttributeRule, uniqueRaceOptions } from "@/character-builder/race-options";
+import { dragonPracticeMatches, extraRaceAttribute } from "@/character-builder/race-steps";
 
 function candidate(uuid: string, data: Record<string, unknown> = {}, flags: Record<string, unknown> = {}) {
     const system = { atributos: { for: 0, des: -1, con: 2, sab: 1 }, ...data };
@@ -23,6 +24,43 @@ describe("quantidade de bônus raciais no criador", () => {
         ["Raça do mundo", "Escolha um atributo", 6, 1],
     ])("aplica o limite de %s", (race, description, eligible, expected) => {
         expect(racialAttributeChoiceCount(race, description, eligible)).toBe(expected);
+    });
+    it("deixa concentrar os bônus apenas quando a regra da raça permite", () => {
+        const kallyanach = candidate("Item.kallyanach", { atributosDinamicos: { value: ["for", "des", "con"], description: "" } }).entry;
+        kallyanach.name = "Kallyanach";
+        const moreau = candidate("Item.moreau", { atributosDinamicos: { value: ["for", "des", "con"], description: "+1 em dois atributos" } }).entry;
+        moreau.name = "Moreau - Herança do Lobo";
+        const custom = candidate("Item.custom", { atributosDinamicos: { value: ["for", "des", "con"], description: "+2 em um atributo ou +1 em dois atributos" } }).entry;
+        for (const race of [kallyanach, custom]) {
+            expect(racialAllocationValid(racialAttributeRule(race), ["con", "con"])).toBe(true);
+            expect(racialAllocationValid(racialAttributeRule(race), ["des", "con"])).toBe(true);
+            expect(racialAllocationValid(racialAttributeRule(race), ["sab", "sab"])).toBe(false);
+        }
+        expect(racialAllocationValid(racialAttributeRule(moreau), ["con", "con"])).toBe(false);
+        expect(racialAllocationValid(racialAttributeRule(moreau), ["des", "con"])).toBe(true);
+    });
+    it("mantém atributos estruturados quando a raça também tem descrição", () => {
+        const salamander = candidate("Item.salamandra", { atributos: { con: 2, des: 1, car: -1 }, description: { value: "Espírito do fogo." } }).entry;
+        salamander.name = "Salamandra";
+        expect(raceAttributeSummary(salamander)).toBe("Destreza +1 · Constituição +2 · Carisma −1");
+    });
+    it("soma um Dom e o bônus animal e aplica a penalidade de tamanho do Duende", () => {
+        const duende = candidate("Item.duende").entry;
+        duende.name = "Duende";
+        const selection = { nature: "Natureza Animal", size: "Duende Minúsculo", dons: ["des", "con"], animal: "con" };
+        expect(extraRaceAttribute(duende, selection, "con")).toBe(2);
+        expect(extraRaceAttribute(duende, selection, "des")).toBe(1);
+        expect(extraRaceAttribute(duende, selection, "for")).toBe(-1);
+    });
+
+    it("restringe a Prática Arcana a magias de primeiro círculo que causam dano do elemento", () => {
+        const fire = candidate("Item.fire", { circulo: 1, rolls: [{ type: "dano", parts: [["2d6", "fogo", ""]] }] }).entry;
+        fire.type = "magia";
+        fire.category = "arc";
+        expect(dragonPracticeMatches(fire, "fogo")).toBe(true);
+        expect(dragonPracticeMatches(fire, "frio")).toBe(false);
+        expect(dragonPracticeMatches({ ...fire, category: "div" }, "fogo")).toBe(false);
+        expect(dragonPracticeMatches({ ...fire, system: { ...fire.system, circulo: 2 } }, "fogo")).toBe(false);
     });
 });
 

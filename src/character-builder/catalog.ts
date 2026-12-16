@@ -57,7 +57,7 @@ interface ItemPack {
     getIndex(options: { fields: string[] }): Promise<{ contents: PackIndex[] }>;
 }
 
-const fields = ["type", "system.tipo", "system.subtipo", "system.source", "system.pericias", "system.pvPorNivel", "system.pmPorNivel", "system.niveis", "system.circulo", "system.escola", "system.atributos", "system.atributosDinamicos", "system.grants", "system.proficiencia", "system.proposito", "system.propriedades", "system.preco", "system.espacos", "system.alcance", "system.area", "system.rolls", "system.qtd", "system.upgrades", "system.description.value", "_stats.compendiumSource", "flags.core.sourceId", `flags.${MODULE_ID}.divindade`];
+const fields = ["type", "system.tipo", "system.subtipo", "system.source", "system.pericias", "system.pvPorNivel", "system.pmPorNivel", "system.niveis", "system.circulo", "system.escola", "system.atributos", "system.atributosDinamicos", "system.grants", "system.proficiencia", "system.proposito", "system.propriedades", "system.preco", "system.espacos", "system.alcance", "system.alvo", "system.area", "system.rolls", "system.qtd", "system.upgrades", "system.description.value", "_stats.compendiumSource", "flags.core.sourceId", `flags.${MODULE_ID}.divindade`];
 const relevant = new Set(["race", "classe", "origem", "poder", "magia", "arma", "equipamento", "consumivel", "tesouro"]);
 export const CUSTOM_ORIGIN = "builder:personalizada";
 const BESTIARY_VAMPIRE = `Compendium.${MODULE_ID}.racas-bestiario.Item.32f40e123f4e2882`;
@@ -91,9 +91,11 @@ function makeEntry(uuid: string, name: string, subtype: string, category: string
 function fromIndex(item: PackIndex, uuid: string, label: string): CatalogEntry {
     const system = item.system ?? {};
     const compendiumSource = item._stats?.compendiumSource ?? item.flags?.core?.sourceId;
+    const subtype = String(system.subtipo ?? "");
+    const complication = item.type === "poder" && system.tipo === "geral" ? subtype.match(/^complica[çc][ãa]o(?:\s+d[oa]\s+(.+))?$/i) : null;
     return { uuid, name: item.name, type: item.type, source: system.source || label,
         compendiumSource: typeof compendiumSource === "string" ? compendiumSource : undefined,
-        subtype: system.subtipo ?? "", category: system.tipo ?? "", system, flags: item.flags };
+        subtype: complication ? complication[1] ?? "" : subtype, category: complication ? "complicacao" : system.tipo ?? "", system, flags: item.flags };
 }
 
 export class CharacterCatalog {
@@ -157,6 +159,10 @@ export class CharacterCatalog {
         if (entry.type === "magia") {
             source.system.tipo = entry.category;
             source.system.escola = entry.system.escola;
+        }
+        if (entry.category === "complicacao") {
+            source.system.tipo = entry.category;
+            source.system.subtipo = entry.subtype;
         }
         const price = bookPrice(entry);
         if (price != null) source.system.preco = price;

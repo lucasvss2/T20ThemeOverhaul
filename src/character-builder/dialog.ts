@@ -1,6 +1,6 @@
 import CSS from "./dialog.css?inline";
 
-export interface Option { value: string; label: string; source?: string; fullLabel?: string }
+export interface Option { value: string; label: string; source?: string; fullLabel?: string; group?: string }
 
 export function escapeHtml(value: unknown): string {
     const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -10,7 +10,13 @@ export function escapeHtml(value: unknown): string {
 export function select(name: string, label: string, options: Option[], selected: string, opts: { required?: boolean; search?: boolean; placeholder?: string } = {}): string {
     const id = `t20-build-${name}`;
     const search = opts.search ? `<label class="builder-search">Buscar ${escapeHtml(label.toLowerCase())}<span><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" data-search="${id}" autocomplete="off" placeholder="Nome ou fonte"></span></label>` : "";
-    const choices = options.map(option => `<option value="${escapeHtml(option.value)}"${selected === option.value ? " selected" : ""}>${escapeHtml(option.label + (option.source ? ` · ${option.source}` : ""))}</option>`).join("");
+    const groups = new Map<string, string[]>();
+    for (const option of options) {
+        const group = option.group ?? "";
+        if (!groups.has(group)) groups.set(group, []);
+        groups.get(group)!.push(`<option value="${escapeHtml(option.value)}"${selected === option.value ? " selected" : ""}>${escapeHtml(option.label + (option.source ? ` · ${option.source}` : ""))}</option>`);
+    }
+    const choices = [...groups].map(([group, rows]) => group ? `<optgroup label="${escapeHtml(group)}">${rows.join("")}</optgroup>` : rows.join("")).join("");
     const placeholder = escapeHtml(opts.placeholder ?? (opts.required ? "Selecione" : "Nenhum"));
     return `${search}<label>${escapeHtml(label)}<select id="${id}" name="${escapeHtml(name)}"${opts.required ? " required" : ""}><option value="">${placeholder}</option>${choices}</select></label>`;
 }
@@ -91,20 +97,28 @@ export async function step(options: StepOptions): Promise<"next" | "back" | "clo
             close: () => { cleanup?.(); resolve(action); },
             render: (_event, app) => {
                 const root = app.element;
+                (app as typeof app & { bringToFront?(): void }).bringToFront?.();
                 const form = root.querySelector("form");
                 if (!form) {
                     reject(new Error("A janela do Foundry não disponibilizou um formulário."));
                     void app.close();
                     return;
                 }
+                const picker = root.querySelector(".builder-body")?.querySelectorAll(":scope > .builder-card-picker");
+                const resize = new ResizeObserver(() => root.toggleAttribute("data-builder-tall",
+                    picker?.length === 1 && root.style.height !== "" && root.style.height !== "auto"));
+                resize.observe(root);
                 wireControls(root);
-                cleanup = options.setup?.(root);
+                const teardown = options.setup?.(root);
+                cleanup = () => { resize.disconnect(); teardown?.(); };
+                const error = root.querySelector<HTMLElement>(".builder-error")!;
+                form.addEventListener("input", () => { error.hidden = true; });
                 function advance(target: "next" | "back" | "closed"): void {
+                    error.hidden = true;
                     const data = new FormData(form!);
                     options.save?.(data);
                     const message = target === "next" ? options.validate?.(data) : undefined;
                     if (message) {
-                        const error = root.querySelector<HTMLElement>(".builder-error")!;
                         error.textContent = message;
                         error.hidden = false;
                         return;

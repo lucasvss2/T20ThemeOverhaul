@@ -319,7 +319,7 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
 }
 
 function koboldTiers(actor: CharacterActor): number[] | undefined {
-    if (!actor.items?.contents.some(item => item.type === "race" && normalize(item.name) === "kobolds")) return;
+    if (!actor.items?.contents.some(item => item.type === "race" && ["kobold", "kobolds"].includes(normalize(item.name)))) return;
     const stored = actor.flags?.[MODULE_ID]?.[KOBOLD_TALENTS_FLAG];
     return Array.isArray(stored) ? stored.filter((entry): entry is number => Number.isInteger(entry)) : [];
 }

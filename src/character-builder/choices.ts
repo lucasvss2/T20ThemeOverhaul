@@ -1,6 +1,6 @@
 import { CharacterCatalog, type CatalogEntry } from "./catalog";
 import { checkboxes, escapeHtml, select, step, walk, type Option, type Step } from "./dialog";
-import { ATTRIBUTE_KEYS, ATTRIBUTES, CLASS_ABILITIES, canAdvanceClass, classPowerGroup, isPlayerClass, levelPowerGroups, normalize, spellAllowance } from "./rules";
+import { ATTRIBUTE_KEYS, ATTRIBUTES, CLASS_ABILITIES, canAdvanceClass, classPowerGroup, isPlayerClass, levelPowerGroups, normalize, spellAllowance, startingClassSkills } from "./rules";
 import { canCastArcaneClass, isWynllaPower } from "@/atlas/wynlla-rules";
 import { SCHOOLS, validSchools } from "./spell-schools";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
@@ -59,6 +59,23 @@ export const classAbilities = (catalog: CharacterCatalog, className: string, lev
     });
     return required.map(name => candidates.find(entry => normalize(entry.name) === normalize(name))?.uuid).filter((id): id is string => Boolean(id));
 };
+
+export function classCard(catalog: CharacterCatalog, option: Option, level = 1): CardOption {
+    const entry = catalog.entries.get(option.value);
+    const card = entryCard(option, entry);
+    if (!entry) return card;
+    const skills = startingClassSkills(entry.name, entry.system.pericias?.inatas ?? "", Number(entry.system.pericias?.numero ?? 0));
+    const stats = { pv: Number(entry.system.pvPorNivel) || 0, pm: Number(entry.system.pmPorNivel) || 0,
+        skills: skills.fixed.length + skills.alternatives.length + skills.count };
+    const abilities = classAbilities(catalog, entry.name, level).flatMap(id => {
+        const ability = catalog.entries.get(id);
+        return ability ? [[ability.name, descriptionText(ability.system.description?.value)].filter(Boolean).join("\n")] : [];
+    });
+    return { ...card, stats, description: [
+        `${stats.pv} PV · ${stats.pm} PM por nível · ${stats.skills} perícias iniciais`,
+        ...abilities, descriptionText(entry.system.description?.value),
+    ].filter(Boolean).join("\n\n") };
+}
 
 function automaticLevelItems(catalog: CharacterCatalog, className: string, classLevel: number, choice: LevelChoice, known: ReadonlySet<string>): string[] {
     const lord = normalize(className) === "vassalo" && classLevel === 9 && choice.milestones?.[9];
@@ -426,7 +443,7 @@ export async function chooseLevel(args: {
     };
 
     const steps: Step[] = args.preselected ? [] : [
-        { show: back => step({ title: title + " · Escolha de classe", back, close, content: cardPicker("class", "Classe", classes.map(option => entryCard(option, catalog.entries.get(option.value))), choice.classId)
+        { show: back => step({ title: title + " · Escolha de classe", back, close, content: cardPicker("class", "Classe", classes.map(option => classCard(catalog, option, (classCounts.get(option.value) ?? 0) + 1)), choice.classId)
             + (devotion && !devotion.key && !devotion.classes.some(name => isDivineClass(name) || normalize(name) === "usurpador")
                 ? `<label class="builder-choice"><input type="checkbox" name="chooseOptionalDevotion" ${choice.chooseOptionalDevotion ? "checked" : ""}> Escolher devoção neste nível</label>` : ""),
             setup: wireCardPickers,
@@ -469,11 +486,15 @@ export async function chooseLevel(args: {
         { show: back => {
             const hp = Math.max(1, Number(classDoc()?.system.pvPorNivel ?? 0) + (attrs.con ?? 0));
             const mana = Number(classDoc()?.system.pmPorNivel ?? 0);
-            const abilities = automaticLevelItems(catalog, className(), classLevel(), choice, known)
-                .map(id => catalog.entries.get(id)?.name).filter(Boolean);
+            const abilities = automaticLevelItems(catalog, className(), classLevel(), choice, known).flatMap(id => {
+                const ability = catalog.entries.get(id);
+                if (!ability) return [];
+                const description = descriptionText(ability.system.description?.value);
+                return [`<li${description ? ` tabindex="0" data-tooltip-class="t20-builder-ability-tooltip" data-tooltip-text="${escapeHtml(description)}" aria-label="${escapeHtml(`${ability.name}. ${description}`)}"` : ""}>${escapeHtml(ability.name)}</li>`];
+            });
             return step({ title: title + " · Ganhos do nível", back, close,
                 content: '<p><strong>' + escapeHtml(className()) + ' ' + classLevel() + '</strong></p><p>+' + hp + ' PV · +' + mana + ' PM</p>'
-                    + (abilities.length ? '<p>' + escapeHtml(abilities.join(" · ")) + '</p>' : "") });
+                    + (abilities.length ? `<ul class="builder-level-abilities">${abilities.join("")}</ul>` : "") });
         } },
     ];
     steps.push(

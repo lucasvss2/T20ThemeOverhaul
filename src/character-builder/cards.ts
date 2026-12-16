@@ -8,6 +8,7 @@ export interface CardOption extends Option {
     unavailable?: boolean;
     group?: string;
     restriction?: string;
+    stats?: { pv: number; pm: number; skills: number };
 }
 
 export function descriptionText(html: string | undefined): string {
@@ -44,7 +45,7 @@ export function cardPicker(name: string, label: string, options: CardOption[], s
             selected.add(value);
         }
     } else if (options.some(option => option.value === selection && !option.unavailable && !option.restriction)) selected.add(selection);
-    const cards = options.map((option, index) => `<article class="builder-card" data-card-name="${escapeHtml(normalize(option.name ?? option.label))}"${option.group ? ` data-card-group="${escapeHtml(option.group)}" data-card-group-limit="${groupLimits[option.group] ?? ""}"` : ""}${option.unavailable ? " data-card-unavailable hidden" : ""}${option.restriction ? " data-card-restricted" : ""}>
+    const cards = options.map((option, index) => `<article class="builder-card" data-card-name="${escapeHtml(normalize(option.name ?? option.label))}"${option.stats ? ` data-pv="${option.stats.pv}" data-pm="${option.stats.pm}" data-skills="${option.stats.skills}"` : ""}${option.group ? ` data-card-group="${escapeHtml(option.group)}" data-card-group-limit="${groupLimits[option.group] ?? ""}"` : ""}${option.unavailable ? " data-card-unavailable hidden" : ""}${option.restriction ? " data-card-restricted" : ""}>
         <label class="builder-card-choice">
             <input type="${multiple ? "checkbox" : "radio"}" name="${escapeHtml(name)}" value="${escapeHtml(option.value)}" aria-label="${escapeHtml(option.label)}" aria-describedby="${id}-source-${index} ${id}-description-${index}"${selected.has(option.value) ? " checked" : ""}${option.unavailable || option.restriction ? " disabled" : ""}>
             <span class="builder-card-title" data-card-text>${escapeHtml(option.label)}</span>
@@ -55,7 +56,10 @@ export function cardPicker(name: string, label: string, options: CardOption[], s
     </article>`).join("");
     const search = `<label class="builder-search">Buscar ${escapeHtml(label.toLowerCase())}<span><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" data-card-search autocomplete="off" placeholder="Nome"></span></label>`;
     return `<section class="builder-card-picker" aria-label="${escapeHtml(label)}">
-        ${multiple ? `<div class="builder-card-toolbar">${search}<output id="${id}-count" data-card-limit="${selection.limit}"></output></div>` : search}
+        ${multiple ? `<div class="builder-card-toolbar">${search}<output id="${id}-count" data-card-limit="${selection.limit}"></output></div>`
+            : options.some(option => option.stats) ? `<div class="builder-card-toolbar">${search}
+                <label>Ordenar por<select data-card-sort><option value="name">Nome</option><option value="pv">Mais PV por nível</option>
+                    <option value="pm">Mais PM por nível</option><option value="skills">Mais perícias iniciais</option></select></label></div>` : search}
         ${filterRestricted ? '<label class="builder-card-filter"><input type="checkbox" data-card-hide-restricted> Ocultar poderes indisponíveis</label>' : ""}
         <div class="builder-card-grid" role="${multiple ? "group" : "radiogroup"}" aria-label="${escapeHtml(label)}"${multiple ? ` aria-describedby="${id}-count"` : ""}>${cards}</div>
         <p class="builder-muted" role="status" data-card-empty${options.length ? " hidden" : ""}>Nenhuma opção encontrada.</p>
@@ -78,6 +82,7 @@ export function wireCardPickers(root: HTMLElement, restrictions: Record<string, 
 function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => void {
     const search = picker.querySelector<HTMLInputElement>("[data-card-search]")!;
     const hideRestricted = picker.querySelector<HTMLInputElement>("[data-card-hide-restricted]");
+    const order = picker.querySelector<HTMLSelectElement>("[data-card-sort]");
     const grid = picker.querySelector<HTMLElement>(".builder-card-grid")!;
     const empty = picker.querySelector<HTMLElement>("[data-card-empty]")!;
     const counter = picker.querySelector<HTMLOutputElement>("[data-card-limit]");
@@ -135,6 +140,7 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
 
     function dismiss(restoreFocus = false): void {
         window.clearTimeout(timer);
+        timer = 0;
         if (!active) return;
         const card = active;
         active = undefined;
@@ -192,6 +198,13 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
     }
 
     search.addEventListener("input", filter, options);
+    order?.addEventListener("change", () => {
+        const key = order.value;
+        const sorted = key === "name" ? cards : [...cards].sort((a, b) => Number(b.element.dataset[key]) - Number(a.element.dataset[key])
+            || a.element.dataset.cardName!.localeCompare(b.element.dataset.cardName!, "pt-BR"));
+        grid.append(...sorted.map(card => card.element));
+        filter();
+    }, options);
     hideRestricted?.addEventListener("change", filter, options);
     if (counter) grid.addEventListener("change", () => {
         if (hideRestricted?.checked && restriction) filter();
@@ -199,9 +212,15 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
     }, options);
 
     for (const card of cards) {
-        card.element.addEventListener("pointerenter", event => {
-            if (event.pointerType === "mouse" && !active && !card.more.hidden) timer = window.setTimeout(() => reveal(card, false), 2000);
-        });
+        const queuePreview = (event: PointerEvent) => {
+            if (event.pointerType !== "mouse" || timer || active || card.more.hidden) return;
+            timer = window.setTimeout(() => {
+                timer = 0;
+                reveal(card, false);
+            }, 2000);
+        };
+        card.element.addEventListener("pointerenter", queuePreview, options);
+        card.element.addEventListener("pointermove", queuePreview, options);
         card.element.addEventListener("pointerleave", event => {
             if (event.relatedTarget instanceof Node && preview.contains(event.relatedTarget)) return;
             if (!explicit) dismiss();
