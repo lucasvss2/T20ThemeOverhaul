@@ -103,13 +103,6 @@ export function setupQareenResistance(): void {
             void chooseResistance(item).catch(error => warn(item.name, error));
         }
     });
-    Hooks.on("deleteItem", (doc, _options, userId) => {
-        const item = doc as Power;
-        if (userId !== game.user?.id || !item.actor || !qareenPower(item)) return;
-        const copies = resistanceCopies(item);
-        if (copies.length) void item.actor.deleteEmbeddedDocuments("ActiveEffect", copies.map(effect => effect.id))
-            .catch(error => warn(item.name, error));
-    });
     Hooks.on("renderItemSheet", (sheet, html) => {
         const item = (sheet as { item?: Power }).item;
         if (!item?.actor?.isOwner || !qareenPower(item)) return;
