@@ -12,6 +12,7 @@ vi.mock("@/character-builder/cards", async importOriginal => ({
 
 const catalog = new CharacterCatalog();
 for (const [name, donor, category, requirements] of [
+    ["Mestre em Escola", "Arcanista", "classe", "Especialista em Escola com a escola escolhida, 8º nível de Arcanista"],
     ["Vitalidade", "Destino", "geral", ""],
     ["Acuidade com Arma", "Bucaneiro", "classe", ""],
     ["Alma Livre", "Destino", "geral", ""],
@@ -82,6 +83,18 @@ describe("Alma Livre nas escolhas do nível", () => {
         const withAlmaLivre = powerChoices(catalog, "Guerreiro", 2, 9, learned, {}, new Set(), () => true, { almaLivre: { donor: "guerreiro" } });
         expect(without.some(power => power.name === "Golpe Pessoal")).toBe(false);
         expect(withAlmaLivre.some(power => power.name === "Golpe Pessoal")).toBe(true);
+    });
+});
+
+describe("Mestre em Escola nas escolhas do nível", () => {
+    it("exige o 8º nível de Arcanista e uma escola já configurada", () => {
+        const known = new Set(["especialista em escola"]);
+        const mastery = (level: number, specialistSchools: ("enc" | "evo")[]) => powerOptions(
+            catalog, "Arcanista", level, 12, known, {}, new Set(), () => true, { specialistSchools },
+        ).find(({ entry }) => entry.name === "Mestre em Escola");
+        expect(mastery(7, ["enc"])?.restriction).toMatch(/8º nível de Arcanista/);
+        expect(mastery(8, [])?.restriction).toMatch(/uma escola escolhida em Especialista em Escola/);
+        expect(mastery(8, ["enc", "evo"])).toMatchObject({ restriction: undefined });
     });
 });
 

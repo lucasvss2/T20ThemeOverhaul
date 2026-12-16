@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MODULE_ID } from "@/constants";
-import { bindSchoolSpecialist, schoolSpecialistBonus, schoolSpecialistPrerequisite } from "@/especialista-em-escola";
+import { bindSchoolMaster, bindSchoolSpecialist, ownedSpecialistSchools, schoolMasterDiscount, schoolSpecialistBonus, schoolSpecialistPrerequisite } from "@/especialista-em-escola";
 
 describe("Especialista em Escola", () => {
     it("exige o caminho de Bruxo ou Mago", () => {
@@ -30,5 +30,44 @@ describe("Especialista em Escola", () => {
         expect(schoolSpecialistBonus(actor, spell, "nec")).toBe(0);
         expect(schoolSpecialistBonus(actor, { type: "consumivel" }, "enc")).toBe(0);
         expect(schoolSpecialistBonus(actor, { ...spell, flags: { [MODULE_ID]: { alchemicalPotion: true } } }, "enc")).toBe(0);
+    });
+});
+
+describe("Mestre em Escola", () => {
+    it("reconhece apenas escolas configuradas em Especialista em Escola e remove o desconto genérico do compêndio", () => {
+        const specialist = { name: "Especialista em Escola", type: "poder", flags: {} };
+        const unconfigured = { ...specialist, flags: {} };
+        bindSchoolSpecialist(specialist, "enc");
+        const actor = { items: { contents: [specialist, unconfigured, specialist], get: () => null } } as unknown as FoundryActor;
+        const schoolEffect = {
+            name: "Mestre em Escola: Reduz o custo para lançar magias da escola escolhida em -1 PM.",
+            flags: { tormenta20: { onuse: true, custo: "-1" } }, changes: [],
+        };
+        const other = { ...schoolEffect, name: "Outro aprimoramento" };
+        const master = { name: "Mestre em Escola", type: "poder", effects: [schoolEffect, other] };
+        const available = ownedSpecialistSchools(actor);
+
+        expect(available).toEqual(["enc"]);
+        expect(() => bindSchoolMaster(master, "evo", available)).toThrow("exige Especialista em Escola");
+        bindSchoolMaster(master, "enc", available);
+        expect(master.effects).toEqual([other]);
+    });
+
+    it("desconta um PM apenas da escola escolhida enquanto a especialização correspondente estiver presente", () => {
+        const specialist = { name: "Especialista em Escola", type: "poder" };
+        const evocation = { ...specialist };
+        const master = { name: "Mestre em Escola", type: "poder" };
+        bindSchoolSpecialist(specialist, "enc");
+        bindSchoolSpecialist(evocation, "evo");
+        bindSchoolMaster(master, "enc", ["enc", "evo"]);
+        const actor = { items: { contents: [specialist, evocation, master, master], get: () => null } } as unknown as FoundryActor;
+        const spell = { type: "magia" };
+
+        expect(schoolMasterDiscount(actor, spell, "enc")).toBe(1);
+        expect(schoolMasterDiscount(actor, spell, "evo")).toBe(0);
+        expect(schoolMasterDiscount(actor, { type: "consumivel" }, "enc")).toBe(0);
+        expect(schoolMasterDiscount(actor, { ...spell, flags: { [MODULE_ID]: { alchemicalPotion: true } } }, "enc")).toBe(0);
+        actor.items!.contents.shift();
+        expect(schoolMasterDiscount(actor, spell, "enc")).toBe(0);
     });
 });

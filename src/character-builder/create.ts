@@ -1,5 +1,5 @@
 import { MODULE_ID } from "@/constants";
-import { bindSchoolSpecialist, chooseSpecialistSchool, isSchoolSpecialist, type School } from "@/especialista-em-escola";
+import { bindSchoolMaster, bindSchoolSpecialist, chooseMasterSchool, chooseSpecialistSchool, isSchoolMaster, isSchoolSpecialist, type School } from "@/especialista-em-escola";
 import { isDesertor } from "@/atlas/desertor";
 import { chooseWynllaSpell } from "@/atlas/wynlla";
 import { canCastArcaneClass, isWynllaPower, isWynllaSpellChoice, WYNLLA_ORIGINS, WYNLLA_SPELL_FLAG } from "@/atlas/wynlla-rules";
@@ -118,6 +118,7 @@ interface Draft {
     versatilePower: string;
     almaLivreDonor: string;
     specialistSchool?: School;
+    masterSchool?: School;
     startingSpellTargets: Partial<Record<StartingSpellPowerSlot, string>>;
     spellPowers: SpellPowerPick[];
     originBenefits: string[];
@@ -683,10 +684,16 @@ export async function openCharacterCreator(): Promise<void> {
     if (draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!))) trained.add("guer");
     const devotion = catalog.deities.get(draft.deity);
     const paladinDevotion = acceptsPaladins(devotion?.name ?? "", deity);
-    const powerAccess = { paladinDevotion, deity: devotion?.name ?? "", shieldProficiency: HEAVY_CLASSES.has(normalize(initial.name)) || draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!)) };
+    const powerAccess = {
+        paladinDevotion, deity: devotion?.name ?? "",
+        shieldProficiency: HEAVY_CLASSES.has(normalize(initial.name)) || draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!)),
+        get specialistSchools() { return draft.specialistSchool ? [draft.specialistSchool] : []; },
+    };
     const knownPowers = () => new Set([...ids, ...draft.spellPowers.map(pick => pick.powerId)].map(id => normalize(catalog.entries.get(id)?.name ?? "")));
     const knownSpellOptions = () => spellCards(catalog.list(entry => entry.type === "magia" && ids.has(entry.uuid)));
     const chooseSchool = () => chooseSpecialistSchool("Criar personagem", school => { draft.specialistSchool = school; }, draft.specialistSchool);
+    const chooseMaster = () => chooseMasterSchool("Criar personagem", powerAccess.specialistSchools,
+        school => { draft.masterSchool = school; }, draft.masterSchool);
     const applyKnightExchange = () => {
         const known = knownPowers();
         if (!known.has(CAVALEIRO_BANDIDO)) return;
@@ -735,6 +742,7 @@ export async function openCharacterCreator(): Promise<void> {
             ids.add(chosen);
             parent = catalog.entries.get(chosen)!;
             if (isSchoolSpecialist(parent) && await chooseSchool() !== "next") return false;
+            if (isSchoolMaster(parent) && await chooseMaster() !== "next") return false;
             grant = classPowerGrant(parent.name, parent.subtype, grant.level, level);
         }
         return true;
@@ -767,6 +775,7 @@ export async function openCharacterCreator(): Promise<void> {
     const learn = (choice: LevelChoice) => {
         almaLivre = choice.almaLivre ?? almaLivre;
         if (choice.specialistSchool) draft.specialistSchool = choice.specialistSchool;
+        if (choice.masterSchool) draft.masterSchool = choice.masterSchool;
         if (choice.koboldTalentTier !== undefined) koboldTalentTiers?.push(choice.koboldTalentTier);
         const spells = learnedSpells(choice);
         const className = catalog.entries.get(choice.classId)?.name ?? "";
@@ -872,6 +881,7 @@ export async function openCharacterCreator(): Promise<void> {
             if (result !== "next") return;
         } else ids.add(draft.cosmopolitanPower);
         if (isSchoolSpecialist(chosenPower) && await chooseSchool() !== "next") return;
+        if (isSchoolMaster(chosenPower) && await chooseMaster() !== "next") return;
         if (normalize(chosenPower.name) === ALMA_LIVRE) {
             const result = await chooseAlmaLivreClass(catalog, "Criar personagem", donor => { almaLivre = { donor }; });
             if (result !== "next") return;
@@ -1003,6 +1013,7 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
             ? await attributeIncreaseItem(catalog, draft.cosmopolitanIncrease) : await catalog.item(id);
         item._id = localId;
         bindSchoolSpecialist(item, draft.specialistSchool);
+        bindSchoolMaster(item, draft.masterSchool, draft.specialistSchool ? [draft.specialistSchool] : []);
         const special = draft.specialOrigin;
         if (special?.picks.includes(id) && item.type === "magia" && item.system.resistencia) {
             item.system.resistencia.atributo = special.origin === "estudante da academia" ? "int"

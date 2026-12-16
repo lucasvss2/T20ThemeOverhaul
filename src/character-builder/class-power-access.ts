@@ -1,4 +1,5 @@
 import { classPowerGroup, normalize } from "./rules";
+import type { School } from "@/especialista-em-escola";
 
 export const ALMA_LIVRE = "alma livre";
 export const ALMA_LIVRE_FLAG = "characterAlmaLivre";
@@ -19,6 +20,7 @@ export interface PowerAccess {
     canCast?: boolean;
     deity?: string;
     shieldProficiency?: boolean;
+    specialistSchools?: readonly School[];
 }
 
 export function readAlmaLivre(value: unknown): AlmaLivre | undefined {

@@ -15,7 +15,7 @@ import { CLASS_DECISIONS_FLAG, classDecisionTraining, decisionData, type ClassDe
 import { ABANDONED_KNIGHT_ABILITIES, acceptsPaladins, ALMA_LIVRE, ALMA_LIVRE_FLAG, CAVALEIRO_BANDIDO, KOBOLD_TALENTS_FLAG, readAlmaLivre } from "./class-power-access";
 import { actorAttributeIncreases, attributeIncreaseItem, availableAttributeIncreases, isAttributeIncrease, LEGACY_INCREASE_LEVELS_FLAG } from "./attribute-increase";
 import { LINHAGEM_DRACONICA_ELEMENT_FLAG, readLinhagemElement, syncLinhagem } from "@/linhagem-draconica";
-import { bindSchoolSpecialist } from "@/especialista-em-escola";
+import { bindSchoolMaster, bindSchoolSpecialist, ownedSpecialistSchools } from "@/especialista-em-escola";
 import { bindSpellPower, eligibleSpellPowerTargets, ownedSpellOptions, ownedSpellPowerTargets, spellPowerKind } from "@/spell-powers";
 
 export const PROGRESSION_SETTING = "characterLevelRequests";
@@ -158,7 +158,11 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
     const originalAttributes = Object.fromEntries(attributes.map(key => [`system.atributos.${key}.base`,
         Number((actor.system?.atributos?.[key] as { base?: number } | undefined)?.base ?? 0)]));
     const added = await Promise.all(ids.map(async (id, i) => ({ ...await catalog.item(id), _id: itemId(request.id, i + 1) })));
-    for (const item of added) bindSchoolSpecialist(item, choice.specialistSchool);
+    const specialistSchools = ownedSpecialistSchools(actor);
+    for (const item of added) {
+        bindSchoolSpecialist(item, choice.specialistSchool);
+        bindSchoolMaster(item, choice.masterSchool, specialistSchools);
+    }
     const spellPower = added.find(item => spellPowerKind(item));
     const spellPowerType = spellPowerKind(spellPower);
     if (spellPower && spellPowerType) {
@@ -339,7 +343,8 @@ async function openProgression(actor: CharacterActor, request: Request, announce
             canCastArcane: actor.items?.contents.some(item => isWynllaSpellChoice(item, classNames)),
             schools, decisions, onSave: choice => writeDraft(request, choice), divineCircle: deity?.status,
             powerAccess: { almaLivre: readAlmaLivre(flags?.[ALMA_LIVRE_FLAG]), paladinDevotion: acceptsPaladins(deityName, deity),
-                deity: deityName, shieldProficiency: traits?.profArmaduras?.value?.includes("esc"), canCast: spells.length > 0 },
+                deity: deityName, shieldProficiency: traits?.profArmaduras?.value?.includes("esc"), canCast: spells.length > 0,
+                specialistSchools: ownedSpecialistSchools(actor) },
             koboldTalentTiers: koboldTiers(actor),
             attributeIncreases: actorAttributeIncreases(actor, request.level).history,
             knownSpellOptions: ownedSpellOptions(actor),

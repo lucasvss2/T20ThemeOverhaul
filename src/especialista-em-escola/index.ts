@@ -6,11 +6,15 @@ import { normalize } from "@/character-builder/rules";
 import { SCHOOLS } from "@/character-builder/spell-schools";
 import { warn } from "@/utils/logging";
 import { legacySpellPowerEffect } from "@/spell-powers";
+import { registerSpellDiscount } from "@/_shared/spell-upgrade-discounts";
 
-const POWER_NAME = "Especialista em Escola";
-const SCHOOL_FLAG = "spellSpecialistSchool";
 export type School = keyof typeof SCHOOLS;
 type PowerSource = Pick<FoundryItem, "type" | "name">;
+type SchoolPower = "specialist" | "master";
+const SCHOOL_POWERS = {
+    specialist: { name: "Especialista em Escola", flag: "spellSpecialistSchool", description: "A CD para resistir às suas magias da escola escolhida aumenta em +2.", field: "specialistSchool" },
+    master: { name: "Mestre em Escola", flag: "spellMasterSchool", description: "O custo para lançar magias da escola escolhida diminui em 1 PM.", field: "masterSchool" },
+} as const;
 
 interface LegacyEffect {
     name?: unknown;
@@ -25,7 +29,18 @@ interface OwnedPower extends FoundryItem {
 }
 
 export function isSchoolSpecialist(item?: PowerSource): boolean {
-    return item?.type === "poder" && normalize(item.name) === "especialista em escola";
+    return schoolPower(item) === "specialist";
+}
+
+export function isSchoolMaster(item?: PowerSource): boolean {
+    return schoolPower(item) === "master";
+}
+
+function schoolPower(item?: PowerSource): SchoolPower | undefined {
+    if (item?.type !== "poder") return;
+    const name = normalize(item.name);
+    if (/^especialista em escola(?:$|\s*[:(])/.test(name)) return "specialist";
+    if (/^mestre em escola(?:$|\s*[:(])/.test(name)) return "master";
 }
 
 export function schoolSpecialistPrerequisite(known: ReadonlySet<string>): boolean {
@@ -36,78 +51,143 @@ function isSchool(choice: unknown): choice is School {
     return typeof choice === "string" && Object.hasOwn(SCHOOLS, choice);
 }
 
-function legacyEffect(effect: LegacyEffect): boolean {
-    return typeof effect.name === "string" && normalize(effect.name) === "especialista em escola"
-        && effect.flags?.tormenta20?.onuse === true && Array.isArray(effect.changes) && effect.changes.length === 1
-        && ["cd", "system.attributes.cd", "system.resistencia.bonus"].includes(effect.changes[0].key)
-        && Number(effect.changes[0].value) === 2;
+function legacyEffect(effect: LegacyEffect, expected?: SchoolPower): boolean {
+    if (typeof effect.name !== "string" || effect.flags?.tormenta20?.onuse !== true || !Array.isArray(effect.changes)) return false;
+    const kind = schoolPower({ name: effect.name, type: "poder" });
+    if (!kind || expected && kind !== expected) return false;
+    if (kind === "master" && !effect.changes.length) return Number(effect.flags.tormenta20.custo) === -1;
+    if (effect.changes.length !== 1) return false;
+    const { key, value } = effect.changes[0];
+    return kind === "master"
+        ? ["custo", "pm", "custoPM", "system.ativacao.custo", "system.modificadores.custoPM"].includes(key) && Number(value) === -1
+        : ["cd", "system.attributes.cd", "system.resistencia.bonus"].includes(key) && Number(value) === 2;
 }
 
-export function bindSchoolSpecialist(item: PowerSource & { flags?: FoundryItem["flags"]; effects?: LegacyEffect[] }, school: unknown): void {
-    if (!isSchoolSpecialist(item)) return;
-    if (!isSchool(school)) throw new Error("Escolha a escola de Especialista em Escola.");
-    item.flags = { ...item.flags, [MODULE_ID]: { ...item.flags?.[MODULE_ID], [SCHOOL_FLAG]: school } };
-    if (item.effects) item.effects = item.effects.filter(effect => !legacyEffect(effect));
+type BoundSchoolPower = PowerSource & { flags?: FoundryItem["flags"]; effects?: LegacyEffect[] };
+
+function bindSchoolPower(item: BoundSchoolPower, school: unknown, kind: SchoolPower): void {
+    if (schoolPower(item) !== kind) return;
+    const { name, flag } = SCHOOL_POWERS[kind];
+    if (!isSchool(school)) throw new Error(`Escolha a escola de ${name}.`);
+    item.flags = { ...item.flags, [MODULE_ID]: { ...item.flags?.[MODULE_ID], [flag]: school } };
+    if (item.effects) item.effects = item.effects.filter(effect => !legacyEffect(effect, kind));
 }
 
-function chosenSchool(item: Pick<FoundryItem, "flags">): School | undefined {
-    const value = item.flags?.[MODULE_ID]?.[SCHOOL_FLAG];
+export function bindSchoolSpecialist(item: BoundSchoolPower, school: unknown): void {
+    bindSchoolPower(item, school, "specialist");
+}
+
+export function bindSchoolMaster(item: BoundSchoolPower, school: unknown, available: readonly School[]): void {
+    if (!isSchoolMaster(item)) return;
+    if (!isSchool(school) || !available.includes(school)) throw new Error("Mestre em Escola exige Especialista em Escola na escola escolhida.");
+    bindSchoolPower(item, school, "master");
+}
+
+function chosenSchool(item: PowerSource & Pick<FoundryItem, "flags">, kind: SchoolPower): School | undefined {
+    const value = item.flags?.[MODULE_ID]?.[SCHOOL_POWERS[kind].flag];
     return isSchool(value) ? value : undefined;
 }
 
-export function schoolSpecialistBonus(actor: Pick<FoundryActor, "items">, spell: { type?: string; flags?: FoundryItem["flags"] }, school: unknown): number {
-    if (spell.type !== "magia" || !isSchool(school) || spell.flags?.[MODULE_ID]?.[ALCHEMICAL_POTION]) return 0;
-    return actor.items?.contents.some(item => isSchoolSpecialist(item) && chosenSchool(item) === school && !isComplicationPowerSuspended(item)) ? 2 : 0;
+export function ownedSpecialistSchools(actor: Pick<FoundryActor, "items">): School[] {
+    const schools = (actor.items?.contents ?? []).flatMap(item => {
+        const school = isSchoolSpecialist(item) && !isComplicationPowerSuspended(item) ? chosenSchool(item, "specialist") : undefined;
+        return school ? [school] : [];
+    });
+    return [...new Set(schools)];
 }
 
-export function chooseSpecialistSchool(title: string, save: (school: School) => void, selected?: School, back = false, close?: string) {
-    const options = Object.entries(SCHOOLS).map(([value, label]) => ({ value, label }));
+function canApplyToSpell(spell: { type?: string; flags?: FoundryItem["flags"] }): boolean {
+    return spell.type === "magia" && !spell.flags?.[MODULE_ID]?.[ALCHEMICAL_POTION];
+}
+
+export function schoolSpecialistBonus(actor: Pick<FoundryActor, "items">, spell: { type?: string; flags?: FoundryItem["flags"] }, school: unknown): number {
+    return canApplyToSpell(spell) && isSchool(school) && ownedSpecialistSchools(actor).includes(school) ? 2 : 0;
+}
+
+export function schoolMasterDiscount(actor: Pick<FoundryActor, "items">, spell: { type?: string; flags?: FoundryItem["flags"] }, school: unknown): number {
+    if (!canApplyToSpell(spell) || !isSchool(school)
+        || !actor.items?.contents.some(item => isSchoolMaster(item) && chosenSchool(item, "master") === school && !isComplicationPowerSuspended(item))) return 0;
+    return ownedSpecialistSchools(actor).includes(school) ? 1 : 0;
+}
+
+function chooseSchoolPower(kind: SchoolPower, title: string, available: readonly School[], save: (school: School) => void,
+    selected?: School, back = false, close?: string) {
+    const { name, description, field } = SCHOOL_POWERS[kind];
+    const options = (Object.keys(SCHOOLS) as School[]).filter(school => available.includes(school))
+        .map(value => ({ value, label: SCHOOLS[value] }));
     let school: FormDataEntryValue | null;
-    return step({ title: `${title} · ${POWER_NAME}`, back, close, confirm: "Escolher escola",
-        content: `<p>A CD para resistir às suas magias da escola escolhida aumenta em +2.</p>${select("specialistSchool", "Escola de magia", options, selected ?? "", { required: true })}`,
+    return step({ title: `${title} · ${name}`, back, close, confirm: "Escolher escola",
+        content: `<p>${description}</p>${select(field, "Escola de magia", options, selected ?? "", { required: true })}`,
         save(data) {
-            school = data.get("specialistSchool");
-            if (isSchool(school)) save(school);
+            school = data.get(field);
+            if (isSchool(school) && available.includes(school)) save(school);
         },
-        validate() { if (!isSchool(school)) return "Escolha uma escola de magia."; },
+        validate() { if (!isSchool(school) || !available.includes(school)) return "Escolha uma escola de magia."; },
     });
+}
+
+const allSchools = Object.keys(SCHOOLS) as School[];
+export function chooseSpecialistSchool(title: string, save: (school: School) => void, selected?: School, back = false, close?: string) {
+    return chooseSchoolPower("specialist", title, allSchools, save, selected, back, close);
+}
+
+export function chooseMasterSchool(title: string, available: readonly School[], save: (school: School) => void, selected?: School, back = false, close?: string) {
+    return chooseSchoolPower("master", title, available, save, selected, back, close);
 }
 
 const choosing = new WeakSet<OwnedPower>();
 
 async function configureSchool(item: OwnedPower): Promise<void> {
-    if (!item.actor?.isOwner || choosing.has(item) || chosenSchool(item)) return;
+    const actor = item.actor;
+    const kind = schoolPower(item);
+    if (!actor?.isOwner || !kind || choosing.has(item) || chosenSchool(item, kind)) return;
+    const { name, flag } = SCHOOL_POWERS[kind];
+    const available = () => kind === "master" ? ownedSpecialistSchools(actor) : allSchools;
+    const options = available();
+    if (!options.length) {
+        ui.notifications.warn("Escolha a escola de Especialista em Escola antes de configurar Mestre em Escola.");
+        return;
+    }
     choosing.add(item);
     try {
         let school: School | undefined;
-        const action = await chooseSpecialistSchool(item.actor.name, value => { school = value; });
-        if (action !== "next" || !school || !item.actor.items?.get(item.id)) return;
-        const oldEffects = (item.effects?.contents ?? []).filter(legacyEffect).map(effect => effect.id);
+        const action = await chooseSchoolPower(kind, actor.name, options, value => { school = value; });
+        if (action !== "next" || !school || !actor.items?.get(item.id)) return;
+        if (!available().includes(school)) {
+            ui.notifications.warn("A escola escolhida deixou de estar disponível para Mestre em Escola.");
+            return;
+        }
+        const oldEffects = (item.effects?.contents ?? []).filter(effect => legacyEffect(effect, kind)).map(effect => effect.id);
         if (oldEffects.length) await item.deleteEmbeddedDocuments("ActiveEffect", oldEffects);
-        await item.update({ [`flags.${MODULE_ID}.${SCHOOL_FLAG}`]: school });
+        await item.update({ [`flags.${MODULE_ID}.${flag}`]: school });
     } catch (error) {
-        warn("Especialista em Escola: escolha da escola", error);
-        ui.notifications.warn("Não foi possível salvar a escola de Especialista em Escola.");
+        warn(`${name}: escolha da escola`, error);
+        ui.notifications.warn(`Não foi possível salvar a escola de ${name}.`);
     } finally {
         choosing.delete(item);
     }
 }
 
 export function setupSchoolSpecialist(): void {
+    registerSpellDiscount(SCHOOL_POWERS.master.name, spell => {
+        const actor = spell.actor as FoundryActor | undefined;
+        return actor ? schoolMasterDiscount(actor, spell, spell.system?.escola) : 0;
+    });
     Hooks.on("createItem", (doc, options, userId) => {
         const item = doc as OwnedPower;
         if (userId === game.user?.id && !(options as { t20CharacterBuilder?: boolean } | undefined)?.t20CharacterBuilder
-            && isSchoolSpecialist(item)) void configureSchool(item);
+            && schoolPower(item)) void configureSchool(item);
     });
     Hooks.on("renderItemSheet", (sheet, html) => {
         const item = (sheet as { item?: OwnedPower }).item;
-        if (!item?.actor || !isSchoolSpecialist(item)) return;
+        const kind = schoolPower(item);
+        if (!item?.actor || !kind) return;
         const root = html instanceof HTMLElement ? html : (html as { 0?: HTMLElement })?.[0];
         const description = root?.querySelector('.tab[data-tab="description"] > .item-description');
         if (!description || description.querySelector("[data-t20-specialist-school]")) return;
         const section = document.createElement("p");
         section.dataset.t20SpecialistSchool = "";
-        const school = chosenSchool(item);
+        const school = chosenSchool(item, kind);
         if (school) section.textContent = `Escola escolhida · ${SCHOOLS[school]}`;
         else if (item.actor.isOwner) {
             const button = document.createElement("button");

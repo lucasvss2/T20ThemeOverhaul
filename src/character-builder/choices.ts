@@ -9,7 +9,7 @@ import { ABANDONED_KNIGHT_ABILITIES, ALMA_LIVRE, almaLivreLevel, CAVALEIRO_BANDI
 import { T20_SKILLS } from "@/hidden-test/skills";
 import { tierAboveIniciante } from "@/tradicao-perdida/format";
 import { attributeIncreaseVariant, availableAttributeIncreases, isAttributeIncrease, type AttributeIncrease } from "./attribute-increase";
-import { chooseSpecialistSchool, isSchoolSpecialist, schoolSpecialistPrerequisite, type School } from "@/especialista-em-escola";
+import { chooseMasterSchool, chooseSpecialistSchool, isSchoolMaster, isSchoolSpecialist, schoolSpecialistPrerequisite, type School } from "@/especialista-em-escola";
 import { spellDisplayName } from "./spell-catalog";
 import { chooseSpellPowerTarget, eligibleSpellPowerTargets, spellPowerKind, type SpellPowerTarget } from "@/spell-powers";
 
@@ -35,6 +35,7 @@ export interface LevelChoice extends ClassDecisions {
     grantedDeityPower?: string;
     koboldTalentTier?: number;
     specialistSchool?: School;
+    masterSchool?: School;
     spellPowerTarget?: string;
 }
 
@@ -146,7 +147,8 @@ export function powerOptions(catalog: CharacterCatalog, className: string, class
         const special = key === "paladino do reino" && !trained.has("nobr") ? "Requer treino em Nobreza."
             : key === "cavaleiro sagrado" && (!trained.has("reli") || !access.paladinDevotion) ? "Requer treino em Religião e devoção a uma divindade que aceite paladinos."
                 : key === CAVALEIRO_BANDIDO && !ABANDONED_KNIGHT_ABILITIES.every(name => learnedNames.has(name)) ? "Requer Código de Honra e Duelo."
-                    : isSchoolSpecialist(entry) && !schoolSpecialistPrerequisite(known) ? "Requer o caminho do Bruxo ou do Mago." : undefined;
+                    : isSchoolSpecialist(entry) && !schoolSpecialistPrerequisite(known) ? "Requer o caminho do Bruxo ou do Mago."
+                        : isSchoolMaster(entry) && !access.specialistSchools?.length ? "Requer uma escola escolhida em Especialista em Escola." : undefined;
         const eligible = ownIds.has(entry.uuid) && qualifies(className, classLevel)
             || borrowedIds.has(entry.uuid) && qualifies(donor, almaLivreLevel(characterLevel));
         return [{ entry, restriction: special ?? (eligible ? undefined : `Pré-requisitos: ${minimums}.`) }];
@@ -372,6 +374,13 @@ export async function chooseLevel(args: {
             return chooseSpecialistSchool(title, school => { choice.specialistSchool = school; save(); }, choice.specialistSchool, back, close);
         },
     });
+    const masterStep = (picks: () => string[]): Step => ({
+        show: async back => {
+            if (!picks().some(id => isSchoolMaster(catalog.entries.get(id)))) return "skip";
+            return chooseMasterSchool(title, args.powerAccess?.specialistSchools ?? [],
+                school => { choice.masterSchool = school; save(); }, choice.masterSchool, back, close);
+        },
+    });
     const magicPower = () => [choice.power, ...(choice.grantedClassPowers ?? [])]
         .some(id => normalize(catalog.entries.get(id)?.name ?? "").startsWith("conhecimento magico"));
     const powerAccess = (): PowerAccess => ({ ...args.powerAccess, canCast: !!allowed() || args.powerAccess?.canCast, almaLivre: undefined });
@@ -409,7 +418,7 @@ export async function chooseLevel(args: {
                     dragonElement: undefined, patron: undefined, affinity: undefined, secondaryAffinity: undefined, terrains: undefined, milestones: undefined, bonusPower: undefined, bonusSpell: undefined,
                     automaticSpells: undefined, powerSpells: undefined, castingPath: undefined, additionalAbilities: undefined, bonusAttributes: undefined,
                     grantedClassPowers: undefined, grantedDeityPower: undefined, almaLivreDonor: undefined, almaLivre: undefined, koboldTalentTier: undefined,
-                    specialistSchool: undefined, spellPowerTarget: undefined });
+                    specialistSchool: undefined, masterSchool: undefined, spellPowerTarget: undefined });
                 save();
             },
             validate() { if (!classes.some(option => option.value === choice.classId)) return "Escolha a classe."; },
@@ -508,7 +517,8 @@ export async function chooseLevel(args: {
             return step({ title: title + " · Escolhas do nível", close, back,
                 confirm: extraSpell() || extraPower()?.options.some(option => !option.restriction) || powers.some(power =>
                     normalize(power.name).startsWith("conhecimento magico") || normalize(power.name) === ALMA_LIVRE
-                    || isSchoolSpecialist(power) || spellPowerKind(power) || classPowerGrant(power.name, className(), classLevel(), level)) ? "Próximo" : "Concluir escolhas",
+                    || isSchoolSpecialist(power) || isSchoolMaster(power) || spellPowerKind(power)
+                    || classPowerGrant(power.name, className(), classLevel(), level)) ? "Próximo" : "Concluir escolhas",
                 content: content || "<p>As habilidades automáticas serão incluídas na ficha.</p>",
                 setup(root) {
                     const reveal = root.querySelector<HTMLElement>("[data-raise]");
@@ -524,6 +534,7 @@ export async function chooseLevel(args: {
                         delete choice.powerSpells;
                         delete choice.grantedClassPowers;
                         delete choice.specialistSchool;
+                        delete choice.masterSchool;
                         delete choice.spellPowerTarget;
                         if (!known.has(ALMA_LIVRE)) delete choice.almaLivreDonor;
                     }
@@ -552,6 +563,7 @@ export async function chooseLevel(args: {
             });
         } },
         specialistStep(() => [choice.power]),
+        masterStep(() => [choice.power]),
         { show: async back => {
             const kind = spellPowerKind(catalog.entries.get(choice.power));
             if (!kind) return "skip";
@@ -579,12 +591,14 @@ export async function chooseLevel(args: {
                 if (choice.grantedClassPowers?.[index] !== id) {
                     delete choice.powerSpells;
                     delete choice.specialistSchool;
+                    delete choice.masterSchool;
                 }
                 choice.grantedClassPowers = [...previous, id];
                 save();
             }, back, close);
         } })),
         specialistStep(() => choice.grantedClassPowers ?? []),
+        masterStep(() => choice.grantedClassPowers ?? []),
         { show: async back => {
             const bonus = extraSpell();
             if (!bonus) { delete choice.bonusSpell; return "skip"; }
