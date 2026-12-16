@@ -8,6 +8,7 @@ import { CharacterCatalog, CUSTOM_ORIGIN, type CatalogEntry, type ItemSource } f
 import { ageBand, ageSummary, ATTRIBUTE_KEYS, ATTRIBUTES, classPowerGroup, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, spellcastingAttribute, startingClassSkills, zeroAttributes, type Attribute } from "./rules";
 import { checklist, classAbilities, chooseAlmaLivreClass, chooseGrantedClassPower, chooseLevel, entryOptions, grantedClassPowerChoices, koboldTalents, learnedSpells, learnedSpellTradition, levelGrantedItems, playerClassEntries, powerCandidates, powerChoices, spellCards, value, values, type LevelChoice } from "./choices";
 import { ABANDONED_KNIGHT_ABILITIES, acceptsPaladins, ALMA_LIVRE, ALMA_LIVRE_FLAG, CAVALEIRO_BANDIDO, classPowerGrant, KOBOLD_TALENTS_FLAG, type AlmaLivre } from "./class-power-access";
+import { attributeIncreaseItem, availableAttributeIncreases, isAttributeIncrease, type AttributeIncrease } from "./attribute-increase";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
 import { raceGrants, racialAttributeChoiceCount } from "./race-options";
 import { chooseAttributes, initialAttributeSelection, type AttributeMethod } from "./attribute-step";
@@ -102,6 +103,7 @@ interface Draft {
     age: string;
     traits: Record<Attribute, number>;
     attributeSelection: ReturnType<typeof initialAttributeSelection>;
+    attributeIncreases: AttributeIncrease[];
     racial: string[];
     alternatives: string[];
     classSkills: string[];
@@ -117,6 +119,7 @@ interface Draft {
     duploAbility?: DuploAbility;
     duploSpell?: string;
     cosmopolitanPower: string;
+    cosmopolitanIncrease?: AttributeIncrease;
     aspiranteAttribute: string;
     nativeWynlla: boolean;
     adultChoice: boolean;
@@ -131,7 +134,7 @@ interface Draft {
 }
 
 const initialDraft = (method: AttributeMethod): Draft => ({
-    race: "", initial: "", initialDecisions: EMPTY_CLASS_DECISIONS(), origin: "", deity: "", base: 1, name: "", age: "", traits: zeroAttributes(), attributeSelection: initialAttributeSelection(method), racial: [],
+    race: "", initial: "", initialDecisions: EMPTY_CLASS_DECISIONS(), origin: "", deity: "", base: 1, name: "", age: "", traits: zeroAttributes(), attributeSelection: initialAttributeSelection(method), attributeIncreases: [], racial: [],
     alternatives: [], classSkills: [], extraSkills: [], versatile: [], versatilePower: "", almaLivreDonor: "", originBenefits: [], originPowers: [], originTrained: [], cosmopolitanPower: "", aspiranteAttribute: "", nativeWynlla: false, adultChoice: false, ageComplications: [], adultPower: "",
     complication: "", complicationPower: "", granted: [], equipment: emptyEquipment(), image: "", token: "",
 });
@@ -699,9 +702,10 @@ export async function openCharacterCreator(): Promise<void> {
                 terrains: { ...past.terrains, ...decisions.terrains } };
         }
         if ((choice.schools?.length ?? 0) >= 3) spellSchools[normalize(className)] = choice.schools!;
-        if (normalize(catalog.entries.get(choice.power)?.name ?? "") === "aumento de atributo" && choice.attribute) {
-            attrs[choice.attribute]++;
-            increases[choice.attribute] = (increases[choice.attribute] ?? 0) + 1;
+        const attribute = ATTRIBUTE_KEYS.find(key => key === choice.attribute);
+        if (attribute && isAttributeIncrease(catalog.entries.get(choice.power))) {
+            attrs[attribute]++;
+            draft.attributeIncreases.push({ attribute, level: [...plans.values()].reduce((sum, count) => sum + count, 0) });
         }
         for (const attribute of choice.bonusAttributes ?? []) {
             attrs[attribute]++;
@@ -717,6 +721,7 @@ export async function openCharacterCreator(): Promise<void> {
         schools: spellSchools, decisions: classDecisions, preselected, divineCircle: deity?.status,
         powerAccess: { ...powerAccess, almaLivre, canCast: spellTraditions.size > 0 },
         koboldTalentTiers,
+        attributeIncreases: draft.attributeIncreases,
         necromancy: { total: necromancy.length, necromancy: necromancy.filter(([id]) => catalog.entries.get(id)?.system.escola === "nec").length },
         classAllowed: name => !isDivineClass(name) || availableDevotion(catalog, draft.deity, race.name, name),
         });
@@ -738,17 +743,19 @@ export async function openCharacterCreator(): Promise<void> {
     if ([...ids].some(id => isCosmopolitan(catalog.entries.get(id)))) {
         const known = new Set([...ids].map(id => normalize(catalog.entries.get(id)?.name ?? "")));
         const allowed = new Map<string, CatalogEntry>();
+        const availableIncreases = availableAttributeIncreases(catalog, draft.attributeIncreases, final, band?.lockPhysical);
         for (const [classId, level] of plans) {
             const name = catalog.entries.get(classId)!.name;
             for (const entry of powerChoices(catalog, name, level, final, known, attrs, trained, entry =>
                 (entry.category === "geral" || level >= 2) && normalize(entry.subtype) !== "tormenta"
-                && !known.has(normalize(entry.name)) && (!isWynllaPower(entry) || [...spellTraditions.values()].includes("arc")),
+                && (isAttributeIncrease(entry) ? availableIncreases.length > 0 : !known.has(normalize(entry.name)))
+                && (!isWynllaPower(entry) || [...spellTraditions.values()].includes("arc")),
                 { ...powerAccess, canCast: spellTraditions.size > 0 })) {
                 allowed.set(entry.uuid, entry);
             }
         }
-        const raise = [...allowed.values()].find(entry => normalize(entry.name) === "aumento de atributo");
-        const eligibleAttributes = attributes.filter(option => !band?.lockPhysical || !["for", "des", "con"].includes(option.value));
+        const raise = [...allowed.values()].find(isAttributeIncrease);
+        const eligibleAttributes = attributes.filter(option => availableIncreases.some(key => key === option.value));
         let increase = "";
         const action = await step({ title: "Criar personagem · Cosmopolita",
             content: `<p>Escolha um poder geral ou de uma classe em que tenha pelo menos dois níveis.</p>
@@ -778,7 +785,8 @@ export async function openCharacterCreator(): Promise<void> {
         }).map(([, level]) => level));
         if (!await resolvePowerGrant(chosenPower, chosenPower.subtype, equivalentLevel, final, spellTraditions.size > 0)) return;
         applyKnightExchange();
-        if (draft.cosmopolitanPower === raise?.uuid) increases[increase] = (increases[increase] ?? 0) + 1;
+        const raisedAttribute = ATTRIBUTE_KEYS.find(key => key === increase);
+        if (draft.cosmopolitanPower === raise?.uuid && raisedAttribute) draft.cosmopolitanIncrease = { attribute: raisedAttribute, level: final };
     }
     let wynllaSpell: string | null = null;
     if ([...ids].some(id => isWynllaPower(catalog.entries.get(id)!))) {
@@ -828,6 +836,7 @@ export async function openCharacterCreator(): Promise<void> {
                 <p>${escapeHtml([...plans].map(([id, count]) => `${catalog.entries.get(id)!.name} ${count}`).join(" · "))}</p>
                 <p>${escapeHtml([...trained].map(skillLabel).join(", "))}</p>
                 <p>${escapeHtml([...ids].map(id => catalog.entries.get(id)?.name).filter(Boolean).join(" · "))}</p>
+                ${draft.attributeIncreases.length ? `<p>${draft.attributeIncreases.map(({ attribute }) => `Aumento de Atributo (${escapeHtml(ATTRIBUTES[attribute])})`).join(" · ")}</p>` : ""}
                 ${suspended ? `<p>${escapeHtml(catalog.entries.get(draft.complicationPower)?.name)} ficará suspenso até a classe da complicação atingir metade dos níveis da ficha.</p>` : ""}`,
             });
         } },
@@ -892,7 +901,8 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
     const sourceIds = new Map([...new Set([...ids, ...equipment])].map(id => [id, raceIds.get(id) ?? randomID()]));
     const complicationId = catalog.entries.get(draft.complication)?.subtype ? sourceIds.get(draft.complication) : undefined;
     const grants = await Promise.all([...sourceIds].map(async ([id, localId]) => {
-        const item = await catalog.item(id);
+        const item = draft.cosmopolitanIncrease && id === draft.cosmopolitanPower
+            ? await attributeIncreaseItem(catalog, draft.cosmopolitanIncrease) : await catalog.item(id);
         item._id = localId;
         const special = draft.specialOrigin;
         if (special?.picks.includes(id) && item.type === "magia" && item.system.resistencia) {
@@ -932,6 +942,11 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
         } };
         return item;
     }));
+    for (const increase of draft.attributeIncreases) {
+        const item = await attributeIncreaseItem(catalog, increase);
+        item._id = randomID();
+        grants.push(item);
+    }
     const deityItem: ItemSource | undefined = deity?.record ? await catalog.item(deity.record) : deity ? {
         name: deity.name, type: "poder", system: { tipo: "geral", subtipo: "Divindade", source: deity.source },
     } : undefined;

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { CharacterCatalog, type CatalogEntry } from "@/character-builder/catalog";
 import { grantedClassPowerChoices, koboldTalents, levelGrantedItems, powerChoices } from "@/character-builder/choices";
 import { almaLivreLevel, classPowerGrant } from "@/character-builder/class-power-access";
+import { actorAttributeIncreases, availableAttributeIncreases, LEGACY_INCREASE_LEVELS_FLAG } from "@/character-builder/attribute-increase";
+import { MODULE_ID } from "@/constants";
 
 vi.mock("@/character-builder/cards", async importOriginal => ({
     ...await importOriginal<typeof import("@/character-builder/cards")>(),
@@ -72,6 +74,41 @@ describe("Alma Livre nas escolhas do nível", () => {
         const withAlmaLivre = powerChoices(catalog, "Guerreiro", 2, 9, learned, {}, new Set(), () => true, { almaLivre: { donor: "guerreiro" } });
         expect(without.some(power => power.name === "Golpe Pessoal")).toBe(false);
         expect(withAlmaLivre.some(power => power.name === "Golpe Pessoal")).toBe(true);
+    });
+});
+
+describe("Aumento de Atributo comum às classes", () => {
+    it("oferece uma única escolha no lugar das seis variantes do compêndio", () => {
+        const fixture = new CharacterCatalog();
+        const generic: CatalogEntry = { uuid: "base", name: "Aumento de Atributo", type: "poder", category: "classe", subtype: "Geral",
+            source: "Jogo do Ano", system: {} };
+        fixture.entries.set(generic.uuid, generic);
+        fixture.entries.set("for", { ...generic, uuid: "for", name: "Aumento de Atributo (Força)" });
+
+        expect(powerChoices(fixture, "Bucaneiro", 2, 2, new Set(), {}, new Set()).map(power => power.uuid)).toEqual(["base"]);
+        expect(powerChoices(fixture, "Cavaleiro", 2, 2, new Set(), {}, new Set(), power => power.category === "geral")).toEqual([]);
+    });
+
+    it("limita cada atributo por patamar e aplica a restrição de idade", () => {
+        const fixture = new CharacterCatalog();
+        for (const label of ["Força", "Destreza", "Constituição", "Inteligência", "Sabedoria", "Carisma"]) {
+            fixture.entries.set(label, { uuid: label, name: `Aumento de Atributo (${label})`, type: "poder",
+                category: "classe", subtype: "Geral", source: "Jogo do Ano", system: {} });
+        }
+        const spent = [{ attribute: "for" as const, level: 3 }];
+        expect(availableAttributeIncreases(fixture, spent, 4)).toEqual(["des", "con", "int", "sab", "car"]);
+        expect(availableAttributeIncreases(fixture, spent, 5)).toContain("for");
+        expect(availableAttributeIncreases(fixture, spent, 5, true)).toEqual(["int", "sab", "car"]);
+    });
+
+    it("preserva o patamar registrado de um poder nativo antigo", () => {
+        const actor = {
+            id: "actor", uuid: "Actor.actor", name: "Ficha", ownership: {},
+            items: { contents: [{ id: "antigo", name: "Aumento de Atributo (Destreza)", type: "poder", system: {} }], get: () => null },
+        } as unknown as FoundryActor;
+        expect(actorAttributeIncreases(actor, 4)).toEqual({ history: [{ attribute: "des", level: 4 }], legacyLevels: { antigo: 4 } });
+        actor.flags = { [MODULE_ID]: { [LEGACY_INCREASE_LEVELS_FLAG]: { antigo: 4 } } };
+        expect(actorAttributeIncreases(actor, 6).history).toEqual([{ attribute: "des", level: 4 }]);
     });
 });
 

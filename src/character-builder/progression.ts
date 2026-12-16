@@ -13,6 +13,7 @@ import { allowsMinorDevotee, isDivineClass } from "@/divindades/minor-catalog";
 import { hasClass, worshipedMinorDeity } from "@/divindades/minor-runtime";
 import { CLASS_DECISIONS_FLAG, classDecisionTraining, decisionData, type ClassDecisions } from "./class-decisions";
 import { ABANDONED_KNIGHT_ABILITIES, acceptsPaladins, ALMA_LIVRE, ALMA_LIVRE_FLAG, CAVALEIRO_BANDIDO, KOBOLD_TALENTS_FLAG, readAlmaLivre } from "./class-power-access";
+import { actorAttributeIncreases, attributeIncreaseItem, availableAttributeIncreases, isAttributeIncrease, LEGACY_INCREASE_LEVELS_FLAG } from "./attribute-increase";
 import { LINHAGEM_DRACONICA_ELEMENT_FLAG, readLinhagemElement, syncLinhagem } from "@/linhagem-draconica";
 
 export const PROGRESSION_SETTING = "characterLevelRequests";
@@ -136,7 +137,7 @@ function itemId(seed: string, number: number): string {
     return `${seed.slice(0, 12)}${number.toString(36).padStart(4, "0")}`;
 }
 
-async function applyAdvance(actor: CharacterActor, request: Request, catalog: CharacterCatalog, choice: LevelChoice, owned: Map<string, FoundryItem>): Promise<boolean> {
+async function applyAdvance(actor: CharacterActor, request: Request, catalog: CharacterCatalog, choice: LevelChoice, owned: Map<string, FoundryItem>, lockPhysical?: boolean): Promise<boolean> {
     const current = stored()[actor.id];
     if (!current || current.id !== request.id || !accessible(actor, current)) throw new Error("A ficha mudou desde o aviso. Peça ao mestre um novo Level UP!!!.");
     const selected = catalog.entries.get(choice.classId);
@@ -147,15 +148,21 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
         throw new Error("A classe escolhida não está disponível para esta ficha.");
     }
     const classLevel = Number(existing?.system.niveis ?? 0) + 1;
-    const attr = normalize(catalog.entries.get(choice.power)?.name ?? "") === "aumento de atributo" ? choice.attribute : "";
     const ids = levelGrantedItems(catalog, className, classLevel, choice, new Set((actor.items?.contents ?? []).map(item => normalize(item.name))));
     const native = actor.system?.attributes;
     const pv = { current: Number(native?.pv?.value ?? 0), max: Number(native?.pv?.max ?? 0) };
     const pm = { current: Number(native?.pm?.value ?? 0), max: Number(native?.pm?.max ?? 0) };
-    const attributes = [...new Set([attr, ...(choice.bonusAttributes ?? [])].filter(Boolean))];
+    const attributes = [...new Set(choice.bonusAttributes ?? [])];
     const originalAttributes = Object.fromEntries(attributes.map(key => [`system.atributos.${key}.base`,
         Number((actor.system?.atributos?.[key] as { base?: number } | undefined)?.base ?? 0)]));
     const added = await Promise.all(ids.map(async (id, i) => ({ ...await catalog.item(id), _id: itemId(request.id, i + 1) })));
+    const increases = actorAttributeIncreases(actor, current.level);
+    if (isAttributeIncrease(catalog.entries.get(choice.power))) {
+        const level = current.level + 1;
+        const attribute = availableAttributeIncreases(catalog, increases.history, level, lockPhysical).find(key => key === choice.attribute);
+        if (!attribute) throw new Error("O atributo escolhido não está disponível para Aumento de Atributo neste patamar.");
+        added.push({ ...await attributeIncreaseItem(catalog, { attribute, level }), _id: itemId(request.id, ids.length + 1) });
+    }
     const casting = spellAllowance(className, classLevel, choice.castingPath);
     for (const [index, item] of added.entries()) if (item.type === "magia") {
         if (item.system.resistencia) item.system.resistencia.atributo = spellcastingAttribute(className, choice.castingPath);
@@ -229,6 +236,7 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
             ...Object.fromEntries(training.map(skill => [`system.pericias.${skill}.treinado`, true])),
             ...(choice.almaLivre ? { [`flags.${MODULE_ID}.${ALMA_LIVRE_FLAG}`]: choice.almaLivre } : {}),
             ...(choice.koboldTalentTier !== undefined ? { [`flags.${MODULE_ID}.${KOBOLD_TALENTS_FLAG}`]: [...koboldTalentTiers!, choice.koboldTalentTier] } : {}),
+            ...(Object.keys(increases.legacyLevels).length ? { [`flags.${MODULE_ID}.${LEGACY_INCREASE_LEVELS_FLAG}`]: increases.legacyLevels } : {}),
             ...(schools.length >= 3 ? { [`flags.${MODULE_ID}.${CHARACTER_SCHOOLS_FLAG}.${key}`]: schools } : {}),
             ...(schools.length === 3 && key === "magimarcialista" ? { [`flags.${MODULE_ID}.${MAGIMARCIAL_SCHOOLS_FLAG}`]: schools } : {}),
         });
@@ -319,11 +327,12 @@ async function openProgression(actor: CharacterActor, request: Request, announce
             powerAccess: { almaLivre: readAlmaLivre(flags?.[ALMA_LIVRE_FLAG]), paladinDevotion: acceptsPaladins(deityName, deity),
                 deity: deityName, shieldProficiency: traits?.profArmaduras?.value?.includes("esc"), canCast: spells.length > 0 },
             koboldTalentTiers: koboldTiers(actor),
+            attributeIncreases: actorAttributeIncreases(actor, request.level).history,
             necromancy: { total: necromancy.length, necromancy: necromancy.filter(item => item.system.escola === "nec").length },
             classAllowed: name => viableClass(actor, name),
         });
         if (!choice) return;
-        const apply = () => applyAdvance(actor, request, catalog, choice, owned);
+        const apply = () => applyAdvance(actor, request, catalog, choice, owned, band?.lockPhysical);
         const advanced = navigator.locks ? await navigator.locks.request(`${MODULE_ID}:${actor.uuid}:${request.id}`, apply) : await apply();
         if (advanced) writeDraft(request);
     } catch (error) {
