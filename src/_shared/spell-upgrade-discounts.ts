@@ -3,6 +3,7 @@ import { MODULE_ID } from "@/constants";
 import { normalize } from "@/character-builder/rules";
 import { isArcaneSpell, type WynllaActor } from "@/atlas/wynlla-rules";
 import { LINHAGEM_DRACONICA_ELEMENT_FLAG } from "@/linhagem-draconica/format";
+import { replacedLineageEffect } from "@/spell-powers/lineage-rules";
 import { halfSpellCost, spellCatalyst, spellCostEffectApplies, type SpellDamageRoll } from "./spell-cost-rules";
 
 interface UpgradeEffect {
@@ -193,7 +194,8 @@ function availableCatalyst(name: string, item: UpgradeSpell): boolean {
 }
 
 function scopedCostEffectApplies(name: string, item: UpgradeSpell): boolean {
-    const actor = item.actor as Pick<FoundryActor, "flags"> | undefined;
+    const actor = item.actor as Pick<FoundryActor, "flags" | "type"> | undefined;
+    if (actor?.type === "character" && replacedLineageEffect(name)) return false;
     const element = actor?.flags?.[MODULE_ID]?.[LINHAGEM_DRACONICA_ELEMENT_FLAG];
     return spellCostEffectApplies(name, item.system?.circulo, element, item.system?.rolls);
 }

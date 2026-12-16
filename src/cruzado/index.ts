@@ -5,9 +5,8 @@
  *    e a cria somente durante a invocação. A dispensa manual, o fim do combate
  *    e o encerramento da cena removem apenas a arma temporária. A marcação de
  *    armas antigas permanece compatível com fichas existentes.
- * 2. **Alma Guerreira** — com o presente ATIVO (equipado ou invocado), ao entrar
- *    em combate OU ao invocar, PV temporários = nível + Sabedoria (não acumula:
- *    pega o maior).
+ * 2. **Alma Guerreira** — ao invocar o presente em combate, PV temporários =
+ *    nível + Sabedoria (preserva PV temporários maiores).
  * 3. **Oração Marcial** — ao usar o poder (gasta 5 PM nativo), aplica um AE buff
  *    "Oração Marcial" no conjurador (o poder concedido escolhido é manual).
  * 4. **Guerreiro Santificado** — com o presente ATIVO, −1 PM no custo de
@@ -44,6 +43,8 @@ interface ItemLike {
     flags?: Record<string, Record<string, unknown> | undefined>;
 }
 interface ActorLike {
+    id?: string;
+    uuid?: string;
     type?: string;
     items?: Iterable<ItemLike>;
     system?: {
@@ -140,10 +141,6 @@ function isActiveGM(): boolean {
     return activeGMs[0] === myId;
 }
 
-function combatStarted(): boolean {
-    return Boolean((game.combat as unknown as { started?: boolean } | undefined)?.started);
-}
-
 function esc(s: string): string {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -217,9 +214,19 @@ interface ActorWithUpdate extends ActorLike {
     update?: (data: Record<string, unknown>) => Promise<unknown>;
 }
 
-/** Concede os PV temporários da Alma Guerreira se elegível. Idempotente (max). */
+interface CombatLike { started?: boolean; combatants?: Iterable<{ actor?: ActorLike | null }> }
+
+export function participatesInStartedCombat(actor: ActorLike, combat?: CombatLike | null): boolean {
+    if (!combat?.started) return false;
+    for (const combatant of combat.combatants ?? []) {
+        if (combatant.actor === actor || actor.uuid && combatant.actor?.uuid === actor.uuid) return true;
+    }
+    return false;
+}
+
+/** Concede os PV temporários quando o participante invoca o presente. */
 export async function grantAlmaGuerreira(actor: ActorWithUpdate | null | undefined): Promise<boolean> {
-    if (!actor) return false;
+    if (!actor || !participatesInStartedCombat(actor, game.combat as CombatLike | undefined)) return false;
     if (!actorHasPowerNamed(actor, POWER_ALMA)) return false;
     if (!giftActive(actor)) return false;
     const want = computeAlmaGuerreiraTempHP(actor);
@@ -234,22 +241,13 @@ export async function grantAlmaGuerreira(actor: ActorWithUpdate | null | undefin
                 `<div class="t20-reac-title"><i class="fa-solid fa-shield-heart"></i> Alma Guerreira</div>` +
                 `<div class="t20-reac-line"><b>${esc(actor.name ?? "Cruzado")}</b> invoca o Presente dos Deuses e recebe <b>${want}</b> PV temporários (nível + Sabedoria).</div>` +
                 `</div>`,
-            speaker: { alias: actor.name ?? "Cruzado" } as never,
+            speaker: { alias: actor.name ?? "Cruzado", actor: actor.id } as never,
         });
         log(`Alma Guerreira: ${actor.name} recebeu ${want} PV temporários.`);
         return true;
     } catch (err) {
         warn(`cruzado: falha ao conceder Alma Guerreira:`, err);
         return false;
-    }
-}
-
-interface CombatLike { combatants?: Iterable<{ actor?: ActorWithUpdate | null }> }
-
-async function onCombatStartGrant(combat: CombatLike): Promise<void> {
-    if (!isActiveGM()) return;
-    for (const c of combat.combatants ?? []) {
-        if (c.actor) await grantAlmaGuerreira(c.actor);
     }
 }
 
@@ -396,26 +394,6 @@ export function setupCruzado(): void {
         if (!root || typeof root.querySelector !== "function") return;
         try { injectGiftCheckbox(root, item); }
         catch (err) { warn(`cruzado: falha ao injetar checkbox Presente dos Deuses:`, err); }
-    });
-
-    // Mecânica 2 — Alma Guerreira ao entrar em combate (GM eleito).
-    Hooks.on("combatStart", (...args: unknown[]) => { void onCombatStartGrant(args[0] as CombatLike); });
-    Hooks.on("createCombatant", (...args: unknown[]) => {
-        if (!isActiveGM() || !combatStarted()) return;
-        const combatant = args[0] as { actor?: ActorWithUpdate | null };
-        if (combatant.actor) void grantAlmaGuerreira(combatant.actor);
-    });
-    // Invocar (equipar) o presente DURANTE o combate também concede.
-    Hooks.on("updateItem", (...args: unknown[]) => {
-        const item = args[0] as ItemLike & { parent?: unknown };
-        if (!isGiftWeapon(item)) return;
-        const changes = args[1] as { system?: { equipado?: unknown; equipado2?: unknown } } | undefined;
-        const ch = changes?.system;
-        if (!ch || (ch.equipado === undefined && ch.equipado2 === undefined)) return;
-        if (!isWeaponEquipped(item)) return;            // só ao equipar
-        if (!isActiveGM() || !combatStarted()) return;
-        const actor = characterParent(item);
-        if (actor) void grantAlmaGuerreira(actor);
     });
 
     // Mecânica 3 — Oração Marcial + invocação do Presente dos Deuses: buffs ao

@@ -4,6 +4,7 @@ import { halfSpellCost, spellCatalyst, spellCostEffectApplies } from "@/_shared/
 import { staffOfPowerDiscount } from "@/cajado-do-poder";
 import { MODULE_ID } from "@/constants";
 import { bindSpellPower, eligibleSpellPowerTargets, spellSpecializationBonus, type SpellPowerTarget } from "@/spell-powers";
+import { blessedLineageSpell, feyLineageSchool, replacedLineageEffect } from "@/spell-powers/lineage-rules";
 
 const spells = [
     { value: "adaga", label: "Adaga Mental" },
@@ -12,6 +13,20 @@ const spells = [
 ];
 
 describe("escopo dos descontos nativos de magia", () => {
+    it("reconhece os efeitos genéricos legados e limita a Linhagem Feérica a encantamento e ilusão", () => {
+        expect(replacedLineageEffect("Feiticeiro Abençoado (Aprimorada): -1 PM")).toBe(true);
+        expect(replacedLineageEffect("Linhagem Dracônica Aprimorada")).toBe(false);
+        expect(["enc", "ilu", "abj", "evo", undefined].map(feyLineageSchool)).toEqual([true, true, false, false, false]);
+    });
+
+    it("exige tradição divina para o desconto da Linhagem Abençoada", () => {
+        expect(blessedLineageSpell("div", undefined, 2, 2)).toBe(true);
+        expect(blessedLineageSpell("div", undefined, 3, 2)).toBe(false);
+        expect(blessedLineageSpell("arc", undefined, 1, 4)).toBe(false);
+        expect(blessedLineageSpell("uni", "arc", 1, 4)).toBe(false);
+        expect(blessedLineageSpell("uni", "div", 1, 4)).toBe(true);
+        expect(blessedLineageSpell("uni", undefined, 1, 4)).toBe(false);
+    });
     it("limita Adepto Mestre ao primeiro e segundo círculos", () => {
         const effect = "Adepto Mestre: reduz o custo da magia em 1 PM";
         expect([undefined, 0, 1, 2, 3, 4, 5].map(circle => spellCostEffectApplies(effect, circle)))

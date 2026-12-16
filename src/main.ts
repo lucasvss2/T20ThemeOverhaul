@@ -37,6 +37,7 @@ import { setupTreasure } from "./treasure/index";
 import { setupSheetLog } from "./sheet-log/index";
 import { setupAnimPresets, captureActorAnimations } from "./anim-presets/index";
 import { setupHerancaDraconica } from "./heranca-draconica/index";
+import { setupQareenResistance } from "./heranca-draconica/qareen";
 import { setupLinhagemDraconica } from "./linhagem-draconica/index";
 import { setupCoragemLiquida } from "./coragem-liquida/index";
 import { setupTradicaoPerdida } from "./tradicao-perdida/index";
@@ -47,6 +48,7 @@ import { setupMiasma } from "./miasma/index";
 import { patchT20SpellCDFormula } from "./t20-fixes/spell-cd-formula";
 import { setupSchoolSpecialist } from "./especialista-em-escola";
 import { setupSpellPowers } from "./spell-powers";
+import { setupLineageSpellPowers } from "./spell-powers/lineages";
 import { patchT20WeaponUpgradeLabels } from "./t20-fixes/weapon-upgrade-always-active";
 import { setupOnUseForeignDieDano } from "./t20-fixes/onuse-foreign-die-dano";
 import { setupEstiloDisparoDano } from "./t20-fixes/estilo-disparo-dano";
@@ -71,6 +73,7 @@ import { setupAdagaNoturna } from "./adaga-noturna/index";
 import { setupAtaqueFurtivo } from "./ataque-furtivo/index";
 import { setupEscudoLeve } from "./escudo-leve/index";
 import { setupArmamentoAberrante } from "./armamento-aberrante/index";
+import { setupTormentaScenePowers } from "./armamento-aberrante/scene-powers";
 import { setupEconomiaHabilidade } from "./economia-habilidade/index";
 import { setupInspiracao } from "./inspiracao/index";
 import { setupBolsaDePo } from "./bolsa-de-po/index";
@@ -161,6 +164,7 @@ Hooks.once("setup", () => {
     setupDeformidade();           // Lefou: modal de escolha de perícias (+2) ao adicionar Deformidade
     setupBriga();                 // Lutador: escala o dano do ataque desarmado pela tabela de Briga
     setupHerancaDraconica();      // Dracônico: Herança (RD elemental + tipo monstro) + Escamas (+2 Def, RD→10)
+    setupQareenResistance();
     setupLinhagemDraconica();     // Linhagem Dracônica (Básica/Aprimorada/Superior): elemento único + PV/RD/imunidade + onuse −1 PM/+1 por dado
     setupCoragemLiquida();        // Coragem Líquida (Bucaneiro): 1d4 no início do turno; no 1 → beber (popup) ou Pasmo 1 rodada
     setupTradicaoPerdida();       // Tradição Perdida: PM pelo atributo escolhido (+ Aprimorada: CD de conjuração)
@@ -183,6 +187,7 @@ Hooks.once("setup", () => {
     setupAtaqueFurtivo();        // Ladino: furtivo por nível; Assassinar no primeiro dano ao alvo analisado
     setupEscudoLeve();            // Escudo Leve: ocupa o antebraço (mão livre p/ objeto/arma/desarmado 2 mãos)
     setupArmamentoAberrante();    // Armamento Aberrante (Tormenta): seletor de arma orgânica (dano +1 passo/2 poderes), dura a cena
+    setupTormentaScenePowers();
     setupEconomiaHabilidade();    // Economia de Habilidade: reduz −1 PM de um poder escolhido (mín. 1); restaura ao remover
     setupInspiracao();            // Inspiração do Bardo: dialog reformulado + auto-apply (perícia/dano/Defesa/PV temp) + Gaita/Adamante
     setupBolsaDePo();             // Bolsa de Pó: −2 PM no custo dos aprimoramentos de magias enc/ilu (não afeta o custo base)
@@ -197,6 +202,7 @@ Hooks.once("setup", () => {
     setupMagimarcialista();      // Cadência, Bravado, Magificação e escolas da classe
     setupSchoolSpecialist();
     setupSpellPowers();
+    setupLineageSpellPowers();
     setupAlchemy();
     setupSlipperyArea();
     setupTemeroso();

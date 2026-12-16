@@ -72,18 +72,18 @@ export function isTormentaPower(it: PoderItem | null | undefined): boolean {
  *    conta como um poder da Tormenta").
  *  - 1 nos demais casos.
  */
-export function tormentaPowerWeight(it: PoderItem): number {
+export function tormentaPowerWeight(it: PoderItem, excluded: string | null = POWER_NAME): number {
     if (!isTormentaPower(it)) return 0;
     const name = normalizeCondName(it.name ?? "");
-    if (name.includes(POWER_NAME)) return 0;   // não conta a si mesmo
+    if (excluded && name.includes(excluded)) return 0;
     if (name.includes("deformidade")) return 2; // Lefou: dois bônus = dois poderes
     return 1;
 }
 
 /** Conta OUTROS poderes da Tormenta (subtipo OU cláusula) — exclui o próprio AA. */
-export function countOtherTormentaPowers(items: PoderItem[]): number {
+export function countOtherTormentaPowers(items: readonly PoderItem[], excluded: string | null = POWER_NAME): number {
     let n = 0;
-    for (const it of items) n += tormentaPowerWeight(it);
+    for (const it of items) n += tormentaPowerWeight(it, excluded);
     return n;
 }
 

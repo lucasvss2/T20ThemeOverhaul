@@ -73,6 +73,11 @@ describe("countOtherTormentaPowers", () => {
     it("é 0 quando só tem o próprio poder", () => {
         expect(countOtherTormentaPowers([mk("Armamento Aberrante", "Tormenta")])).toBe(0);
     });
+    it("inclui Armamento Aberrante na contagem de outros poderes e na contagem total", () => {
+        const items = [mk("Armamento Aberrante", "Tormenta"), mk("Visco Rubro", "Tormenta")];
+        expect(countOtherTormentaPowers(items, "visco rubro")).toBe(1);
+        expect(countOtherTormentaPowers(items, null)).toBe(2);
+    });
 });
 
 describe("computeDamageSteps", () => {

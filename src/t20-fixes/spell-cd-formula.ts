@@ -24,6 +24,7 @@ import { log, warn } from "@/utils/logging";
 import { getCastingAttrOverride } from "@/tradicao-perdida/index";
 import { schoolSpecialistBonus } from "@/especialista-em-escola";
 import { spellSpecializationBonus } from "@/spell-powers";
+import { feyLineageBonus } from "@/spell-powers/lineages";
 
 type ItemDataProtoLike = {
     prepareFinalAttributes?: () => void;
@@ -69,7 +70,8 @@ export function patchT20SpellCDFormula(): void {
         if (!resist.txt) return;
 
         const actorSys = actor.system ?? {};
-        const powerBonus = schoolSpecialistBonus(actor, item, this.escola) + spellSpecializationBonus(actor, item);
+        const powerBonus = schoolSpecialistBonus(actor, item, this.escola) + spellSpecializationBonus(actor, item)
+            + feyLineageBonus(actor, item, this.escola);
         if (actor.type === "npc") {
             const attrs = actorSys["attributes"] as { cd?: number } | undefined;
             resist.cd = Number(attrs?.cd ?? 0) + powerBonus;

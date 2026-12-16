@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
     isGiftWeapon, isWeaponEquipped, actorHasPowerNamed, findEquippedGift,
-    actorLevel, computeAlmaGuerreiraTempHP, shouldHaveGuerreiroSantificado,
+    actorLevel, computeAlmaGuerreiraTempHP, participatesInStartedCombat, shouldHaveGuerreiroSantificado,
 } from "@/cruzado/index";
 
 const MODULE_ID = "t20-theme-overhaul";
@@ -68,6 +68,14 @@ describe("actorLevel / computeAlmaGuerreiraTempHP", () => {
     });
     it("mínimo 0", () => {
         expect(computeAlmaGuerreiraTempHP(mk(0, 0))).toBe(0);
+    });
+
+    it("exige que o invocador participe de um combate iniciado", () => {
+        const niv = { uuid: "Actor.niv" };
+        expect(participatesInStartedCombat(niv)).toBe(false);
+        expect(participatesInStartedCombat(niv, { started: false, combatants: [{ actor: niv }] })).toBe(false);
+        expect(participatesInStartedCombat(niv, { started: true, combatants: [{ actor: { uuid: "Actor.outro" } }] })).toBe(false);
+        expect(participatesInStartedCombat(niv, { started: true, combatants: [{ actor: { ...niv } }] })).toBe(true);
     });
 });
 
