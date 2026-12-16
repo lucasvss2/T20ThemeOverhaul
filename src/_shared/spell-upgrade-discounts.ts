@@ -4,9 +4,10 @@ import { normalize } from "@/character-builder/rules";
 import { isArcaneSpell, type WynllaActor } from "@/atlas/wynlla-rules";
 import { LINHAGEM_DRACONICA_ELEMENT_FLAG } from "@/linhagem-draconica/format";
 import { replacedLineageEffect } from "@/spell-powers/lineage-rules";
+import { legacySpellEffectKind, type LegacySpellPowerEffect } from "./legacy-spell-powers";
 import { halfSpellCost, spellCatalyst, spellCostEffectApplies, type SpellDamageRoll } from "./spell-cost-rules";
 
-interface UpgradeEffect {
+interface UpgradeEffect extends LegacySpellPowerEffect {
     id?: string;
     name?: string;
     disabled?: boolean;
@@ -20,6 +21,7 @@ export interface UpgradeSpell {
     id?: string;
     actor?: unknown;
     flags?: FoundryItem["flags"];
+    effects?: { contents: readonly UpgradeEffect[] };
     system?: { escola?: string; tipo?: string; circulo?: number; rolls?: readonly SpellDamageRoll[];
         resistencia?: { atributo?: string }; ativacao?: { custo?: number } };
     validOnUseEffects?: UpgradeEffect[];
@@ -205,9 +207,14 @@ const upgradeName = (input: HTMLInputElement) => input.closest("li")?.querySelec
 
 function syncSpellEffectChoices(form: HTMLElement, item: UpgradeSpell, preferred?: HTMLInputElement): boolean {
     const inputs = upgradeInputs(form);
+    const actor = item.actor as Pick<FoundryActor, "effects"> | undefined;
+    // O formulário nativo lê as duas coleções diretamente, sem passar pelo getter da conjuração.
+    const legacyIds = new Set([...(item.effects?.contents ?? []), ...(actor?.effects?.contents ?? [])]
+        .filter(legacySpellEffectKind).map(effect => effect.id));
     const excluded = inputs.filter(input => {
+        const id = input.name.match(/^aprs\.([^.]+)\.aplica$/)?.[1];
         const name = upgradeName(input);
-        return isAltaArcana(name) || !scopedCostEffectApplies(name, item);
+        return (id !== undefined && legacyIds.has(id)) || isAltaArcana(name) || !scopedCostEffectApplies(name, item);
     });
     for (const input of excluded) {
         input.checked = false;
@@ -324,7 +331,7 @@ function patchCasting(): void {
             const quick = castClones.get(this)?.quick;
             return effects.filter(effect => {
                 const name = effect.name ?? "";
-                if (!scopedCostEffectApplies(name, this)) return false;
+                if (legacySpellEffectKind(effect) || !scopedCostEffectApplies(name, this)) return false;
                 if (isAltaArcana(name) && effect.changes?.some(change => change.key === "custo" && change.value === "/2")) return false;
                 if (!spellCatalyst(name)) return true;
                 if (!availableCatalyst(name, this)) return false;

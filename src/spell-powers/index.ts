@@ -1,6 +1,7 @@
 import { MODULE_ID } from "@/constants";
 import { ALCHEMICAL_POTION } from "@/alchemy";
 import { castingSpellId, registerSpellDiscount } from "@/_shared/spell-upgrade-discounts";
+import { legacyEffectsForPower, legacySpellEffectKind, parseSpellPowerName, type LegacySpellPowerEffect, type SpellPowerOwner } from "@/_shared/legacy-spell-powers";
 import { cardPicker, descriptionText, wireCardPickers, type CardOption } from "@/character-builder/cards";
 import { isComplicationPowerSuspended } from "@/character-builder/complications";
 import { step } from "@/character-builder/dialog";
@@ -17,12 +18,11 @@ const TARGET_FLAG = "spellPowerTarget";
 
 export function spellPowerKind(item?: NamedItem): SpellPowerKind | undefined {
     if (item?.type !== "poder") return;
-    const name = normalize(item.name);
-    if (/^foco em magia(?:$|\s*[:(])/.test(name)) return "focus";
-    if (/^especializacao em magia(?:$|\s*[:(])/.test(name)) return "specialization";
+    const kind = parseSpellPowerName(item.name)?.kind;
+    if (kind === "focus" || kind === "specialization") return kind;
 }
 
-export function eligibleSpellPowerTargets(kind: SpellPowerKind, options: readonly CardOption[], bindings: readonly SpellPowerTarget[]): CardOption[] {
+export function eligibleSpellPowerTargets(kind: SpellPowerKind, options: readonly CardOption[], bindings: readonly SpellPowerTarget[], distinguishCopies = false): CardOption[] {
     const focused = new Set(bindings.filter(binding => binding.kind === "focus").map(binding => binding.spellId));
     const specialized = new Set(bindings.filter(binding => binding.kind === "specialization").map(binding => binding.spellId));
     const nameOf = (option: CardOption) => normalize(spellDisplayName(option.label));
@@ -31,70 +31,57 @@ export function eligibleSpellPowerTargets(kind: SpellPowerKind, options: readonl
     for (const option of options) {
         const name = nameOf(option);
         const eligible = kind === "focus" ? !focusedNames.has(name) : focused.has(option.value) && !specialized.has(option.value);
-        if (eligible && !valid.has(name)) valid.set(name, option);
+        const key = distinguishCopies ? option.value : name;
+        if (eligible && !valid.has(key)) valid.set(key, option);
     }
     return [...valid.values()];
 }
 
-interface LegacyEffect {
-    name?: unknown;
-    changes?: unknown;
-    flags?: FoundryItemEffect["flags"];
-}
-
-export function legacySpellPowerEffect(effect: LegacyEffect, expected?: SpellPowerKind): boolean {
-    if (typeof effect.name !== "string" || effect.flags?.tormenta20?.onuse !== true || !Array.isArray(effect.changes)) return false;
-    const kind = spellPowerKind({ type: "poder", name: effect.name });
-    if (!kind || expected && kind !== expected) return false;
-    if (kind === "focus" && !effect.changes.length && Number(effect.flags.tormenta20.custo) === -1) return true;
-    if (effect.changes.length !== 1) return false;
-    const { key, value } = effect.changes[0];
-    return kind === "focus"
-        ? ["custo", "pm", "custoPM", "system.ativacao.custo", "system.modificadores.custoPM"].includes(key) && Number(value) === -1
-        : ["cd", "system.attributes.cd", "system.resistencia.bonus"].includes(key) && Number(value) === 2;
-}
-
-export function bindSpellPower(item: NamedItem & { flags?: FoundryItem["flags"]; effects?: LegacyEffect[] }, spellId: string): void {
+export function bindSpellPower(item: NamedItem & { flags?: FoundryItem["flags"]; effects?: LegacySpellPowerEffect[] }, spellId: string): void {
     const kind = spellPowerKind(item);
     if (!kind || !spellId) throw new Error("Escolha uma magia válida para o poder.");
     item.flags = { ...item.flags, [MODULE_ID]: { ...item.flags?.[MODULE_ID], [TARGET_FLAG]: spellId } };
-    if (item.effects) item.effects = item.effects.filter(effect => !legacySpellPowerEffect(effect, kind));
+    if (item.effects) item.effects = item.effects.filter(effect => legacySpellEffectKind(effect) !== kind);
 }
 
 export function isKnownSpell(item: { type?: string; flags?: FoundryItem["flags"] }): boolean {
     return item.type === "magia" && !item.flags?.[MODULE_ID]?.[TEMP_SPELL_FLAG] && !item.flags?.[MODULE_ID]?.[ALCHEMICAL_POTION];
 }
 
-export function ownedSpellOptions(actor: Pick<FoundryActor, "items">): CardOption[] {
+export function ownedSpellOptions(actor: Pick<FoundryActor, "items">, describeTradition = false): CardOption[] {
     return (actor.items?.contents ?? []).filter(isKnownSpell).map(spell => {
         const description = spell.system.description as { value?: string } | undefined;
-        return { value: spell.id, label: spellDisplayName(spell.name), description: descriptionText(description?.value) };
+        const tradition = spell.flags?.[MODULE_ID]?.spellTradition ?? spell.system.tipo;
+        const label = tradition === "arc" ? "Arcana" : tradition === "div" ? "Divina" : tradition === "uni" ? "Universal" : "";
+        const source = describeTradition ? [label, spell.system.source].filter(value => typeof value === "string" && value).join(" · ") : undefined;
+        return { value: spell.id, label: spellDisplayName(spell.name), description: descriptionText(description?.value), source };
     }).sort((left, right) => left.label.localeCompare(right.label, "pt-BR"));
 }
 
-function targetId(item: FoundryItem, spells: FoundryItem[]): string | undefined {
+function targetId(item: FoundryItem, kind: SpellPowerKind, spells: FoundryItem[], actor: SpellPowerOwner): string | undefined {
     const stored = item.flags?.[MODULE_ID]?.[TARGET_FLAG];
-    if (typeof stored === "string" && spells.some(spell => spell.id === stored)) return stored;
-    const suffix = item.name.match(/(?:\(([^()]+)\)|:\s*(.+))$/);
-    const legacyNames = [suffix?.[1] ?? suffix?.[2], ...(item.effects?.contents ?? [])
-        .filter(effect => legacySpellPowerEffect(effect, spellPowerKind(item)))
-        .map(effect => effect.flags.tormenta20?.items)]
-        .filter((name): name is string => typeof name === "string" && !!name.trim());
-    return spells.find(spell => legacyNames.some(name => normalize(spellDisplayName(name)) === normalize(spellDisplayName(spell.name))))?.id;
+    if (typeof stored === "string" && stored) return spells.find(spell => spell.id === stored)?.id;
+    const choices = [parseSpellPowerName(item.name)?.choice, ...legacyEffectsForPower(item, actor, kind).flatMap(effect => {
+        const target = effect.flags.tormenta20?.items;
+        return [parseSpellPowerName(effect.name)?.choice, ...(typeof target === "string" ? target.split(";") : [])];
+    })].filter((name): name is string => Boolean(name?.trim()));
+    const names = new Set(choices.map(name => normalize(spellDisplayName(name.trim()))));
+    const matches = spells.filter(spell => names.has(normalize(spellDisplayName(spell.name))));
+    if (matches.length === 1) return matches[0].id;
 }
 
-export function ownedSpellPowerTargets(actor: Pick<FoundryActor, "items">, exclude?: string): SpellPowerTarget[] {
+export function ownedSpellPowerTargets(actor: SpellPowerOwner, exclude?: string): SpellPowerTarget[] {
     const items = actor.items?.contents ?? [];
     const spells = items.filter(isKnownSpell);
     return items.flatMap((item): SpellPowerTarget[] => {
         const kind = spellPowerKind(item);
         if (!kind || exclude && item.id === exclude || isComplicationPowerSuspended(item)) return [];
-        const spellId = targetId(item, spells);
+        const spellId = targetId(item, kind, spells, actor);
         return spellId ? [{ kind, spellId }] : [];
     });
 }
 
-export function spellSpecializationBonus(actor: Pick<FoundryActor, "items">, spell: { id?: string; type?: string; flags?: FoundryItem["flags"] }): number {
+export function spellSpecializationBonus(actor: SpellPowerOwner, spell: { id?: string; type?: string; flags?: FoundryItem["flags"] }): number {
     const spellId = castingSpellId(spell);
     if (!spellId || !isKnownSpell(spell)) return 0;
     const bindings = ownedSpellPowerTargets(actor).filter(binding => binding.spellId === spellId);
@@ -126,8 +113,8 @@ async function configure(item: OwnedPower): Promise<void> {
     const actor = item.actor;
     const kind = spellPowerKind(item);
     const spells = (actor?.items?.contents ?? []).filter(isKnownSpell);
-    if (!actor?.isOwner || !kind || configuring.has(item) || targetId(item, spells)) return;
-    const available = () => eligibleSpellPowerTargets(kind, ownedSpellOptions(actor), ownedSpellPowerTargets(actor, item.id));
+    if (!actor?.isOwner || !kind || configuring.has(item) || targetId(item, kind, spells, actor)) return;
+    const available = () => eligibleSpellPowerTargets(kind, ownedSpellOptions(actor, true), ownedSpellPowerTargets(actor, item.id), true);
     if (!available().length) {
         ui.notifications.warn(kind === "focus" ? "Nenhuma magia conhecida está disponível para Foco em Magia."
             : "Especialização em Magia exige Foco em uma magia conhecida.");
@@ -142,9 +129,9 @@ async function configure(item: OwnedPower): Promise<void> {
             ui.notifications.warn("A magia escolhida deixou de estar disponível para o poder.");
             return;
         }
-        const old = (item.effects?.contents ?? []).filter(effect => legacySpellPowerEffect(effect, kind));
-        if (old.length) await item.deleteEmbeddedDocuments("ActiveEffect", old.map(effect => effect.id));
         await item.update({ [`flags.${MODULE_ID}.${TARGET_FLAG}`]: spellId });
+        const old = (item.effects?.contents ?? []).filter(effect => legacySpellEffectKind(effect) === kind);
+        if (old.length) await item.deleteEmbeddedDocuments("ActiveEffect", old.map(effect => effect.id));
     } catch (error) {
         warn("Vínculo de poder de magia", error);
         ui.notifications.warn("Não foi possível vincular a magia ao poder.");
@@ -163,12 +150,14 @@ export function setupSpellPowers(): void {
     });
     Hooks.on("renderItemSheet", (sheet, html) => {
         const item = (sheet as { item?: OwnedPower }).item;
-        if (!item?.actor || !spellPowerKind(item)) return;
+        const kind = spellPowerKind(item);
+        if (!item?.actor || !kind) return;
         const root = html instanceof HTMLElement ? html : (html as { 0?: HTMLElement })?.[0];
         const description = root?.querySelector('.tab[data-tab="description"] > .item-description');
         if (!description || description.querySelector("[data-t20-spell-power-target]")) return;
         const spells = (item.actor.items?.contents ?? []).filter(isKnownSpell);
-        const linked = spells.find(spell => spell.id === targetId(item, spells));
+        const linkedId = targetId(item, kind, spells, item.actor);
+        const linked = spells.find(spell => spell.id === linkedId);
         const section = document.createElement("p");
         section.dataset.t20SpellPowerTarget = "";
         if (linked) section.textContent = `Magia vinculada · ${spellDisplayName(linked.name)}`;

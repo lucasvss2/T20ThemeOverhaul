@@ -34,6 +34,25 @@ describe("Especialista em Escola", () => {
 });
 
 describe("Mestre em Escola", () => {
+    it("recupera a escola exata de efeitos vinculados e exige Especialista na mesma escola", () => {
+        const master = { name: "Mestre em Escola", type: "poder", uuid: "Actor.a.Item.master" };
+        const specialist = { name: "Especialista em Escola — Evocação", type: "poder" };
+        const legacy = { name: "Mestre em Escola: a escola escolhida recebe o desconto", origin: master.uuid,
+            flags: { tormenta20: { onuse: true, custo: "-1", escola: "Evocação" } }, changes: [] };
+        const orphan = { ...legacy, name: "Mestre em Escola (Encantamento)", origin: "Actor.a.Item.other" };
+        const actor = { items: { contents: [master, specialist] }, effects: { contents: [legacy, orphan] } } as unknown as FoundryActor;
+        const spell = { type: "magia" };
+
+        expect(schoolMasterDiscount(actor, spell, "evo")).toBe(1);
+        expect(schoolMasterDiscount(actor, spell, "enc")).toBe(0);
+        actor.effects!.contents.push({ ...orphan, origin: master.uuid } as unknown as FoundryItemEffect);
+        expect(schoolMasterDiscount(actor, spell, "evo")).toBe(0);
+        bindSchoolMaster(master, "evo", ["evo"]);
+        expect(schoolMasterDiscount(actor, spell, "evo")).toBe(1);
+        actor.items!.contents.pop();
+        expect(schoolMasterDiscount(actor, spell, "evo")).toBe(0);
+    });
+
     it("reconhece apenas escolas configuradas em Especialista em Escola e remove o desconto genérico do compêndio", () => {
         const specialist = { name: "Especialista em Escola", type: "poder", flags: {} };
         const unconfigured = { ...specialist, flags: {} };

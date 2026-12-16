@@ -3,7 +3,8 @@ import { selectedDiscounts } from "@/_shared/spell-upgrade-discounts";
 import { halfSpellCost, spellCatalyst, spellCostEffectApplies } from "@/_shared/spell-cost-rules";
 import { staffOfPowerDiscount } from "@/cajado-do-poder";
 import { MODULE_ID } from "@/constants";
-import { bindSpellPower, eligibleSpellPowerTargets, spellSpecializationBonus, type SpellPowerTarget } from "@/spell-powers";
+import { bindSpellPower, eligibleSpellPowerTargets, ownedSpellPowerTargets, spellSpecializationBonus, type SpellPowerTarget } from "@/spell-powers";
+import { legacySpellEffectKind } from "@/_shared/legacy-spell-powers";
 import { blessedLineageSpell, feyLineageSchool, replacedLineageEffect } from "@/spell-powers/lineage-rules";
 
 const spells = [
@@ -47,6 +48,31 @@ describe("escopo dos descontos nativos de magia", () => {
 });
 
 describe("vínculos de Foco e Especialização em Magia", () => {
+    it("recupera Foco da cópia do efeito na ficha e deixa o vínculo ambíguo para o jogador", () => {
+        const focus = { id: "focus", name: "Foco em Magia", type: "poder", uuid: "Actor.a.Item.focus" };
+        const spell = { id: "adaga", name: "Adaga Mental", type: "magia" };
+        const other = { ...spell, id: "bola", name: "Bola de Fogo" };
+        const copy = { ...spell, id: "copia" };
+        const linked = { name: "Foco em Magia", origin: `${focus.uuid}.ActiveEffect.legado`, changes: [],
+            flags: { tormenta20: { onuse: true, custo: "-1", items: "Adaga Mental" } } };
+        const orphan = { ...linked, origin: undefined, flags: { tormenta20: { ...linked.flags.tormenta20, items: "Bola de Fogo" } } };
+        const actor = { items: { contents: [focus, spell, other] }, effects: { contents: [linked, orphan] } } as unknown as FoundryActor;
+
+        expect(ownedSpellPowerTargets(actor)).toEqual([{ kind: "focus", spellId: spell.id }]);
+        actor.items!.contents.push(copy as FoundryItem);
+        expect(ownedSpellPowerTargets(actor)).toEqual([]);
+        expect(eligibleSpellPowerTargets("focus", spells, [], true)).toEqual(spells);
+        bindSpellPower(focus, copy.id);
+        expect(ownedSpellPowerTargets(actor)).toEqual([{ kind: "focus", spellId: copy.id }]);
+    });
+
+    it("filtra apenas o formato legado de desconto e preserva outros efeitos homônimos", () => {
+        const flags = { tormenta20: { onuse: true, custo: "-1" } };
+        expect(legacySpellEffectKind({ name: "Foco em Magia — Bola de Fogo", flags, changes: [] })).toBe("focus");
+        expect(legacySpellEffectKind({ name: "Foco em Magia — Bola de Fogo", flags, changes: [{ key: "dano", value: "+1" }] })).toBeUndefined();
+        expect(legacySpellEffectKind({ name: "Foco em Magia Selvagem", flags, changes: [] })).toBeUndefined();
+    });
+
     it("oferece apenas magias diferentes para outro Foco e apenas magias com Foco para Especialização", () => {
         const known: SpellPowerTarget[] = [{ kind: "focus", spellId: "adaga" }];
         expect(eligibleSpellPowerTargets("focus", spells, known)).toEqual([spells[2]]);
