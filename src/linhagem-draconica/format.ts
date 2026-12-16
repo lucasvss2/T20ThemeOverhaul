@@ -12,6 +12,7 @@
 
 /** Os 4 elementos selecionáveis (chaves de CONFIG.T20.damageTypes). */
 export const LINHAGEM_ELEMENTS = ["acido", "eletricidade", "fogo", "frio"] as const;
+export const LINHAGEM_DRACONICA_ELEMENT_FLAG = "linhagemDraconicaElement";
 export type LinhagemElement = (typeof LINHAGEM_ELEMENTS)[number];
 
 export const BASICA_NAME = "linhagem draconica basica";

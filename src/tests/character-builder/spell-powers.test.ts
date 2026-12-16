@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { selectedDiscounts } from "@/_shared/spell-upgrade-discounts";
-import { halfSpellCost, spellCatalyst } from "@/_shared/spell-cost-rules";
+import { halfSpellCost, spellCatalyst, spellCostEffectApplies } from "@/_shared/spell-cost-rules";
 import { staffOfPowerDiscount } from "@/cajado-do-poder";
 import { MODULE_ID } from "@/constants";
 import { bindSpellPower, eligibleSpellPowerTargets, spellSpecializationBonus, type SpellPowerTarget } from "@/spell-powers";
@@ -10,6 +10,26 @@ const spells = [
     { value: "copia", label: "Adaga Mental" },
     { value: "bola", label: "Bola de Fogo" },
 ];
+
+describe("escopo dos descontos nativos de magia", () => {
+    it("limita Adepto Mestre ao primeiro e segundo círculos", () => {
+        const effect = "Adepto Mestre: reduz o custo da magia em 1 PM";
+        expect([undefined, 0, 1, 2, 3, 4, 5].map(circle => spellCostEffectApplies(effect, circle)))
+            .toEqual([false, false, true, true, false, false, false]);
+    });
+
+    it("limita Linhagem Dracônica ao dano do elemento escolhido", () => {
+        const effect = "Linhagem Dracônica Aprimorada (Fogo): −1 PM";
+        const damage = [{ type: "dano", parts: [["2d6", "frio"], ["1d8", "fogo"]] }];
+        expect(spellCostEffectApplies(effect, 3, "fogo", damage)).toBe(true);
+        expect(spellCostEffectApplies(effect, 3, "acido", damage)).toBe(false);
+        expect(spellCostEffectApplies(effect, 3, undefined, damage)).toBe(false);
+        expect(spellCostEffectApplies(effect, 3, "fogo", [{ type: "dano", parts: [["2d6[fogo]", ""]] }])).toBe(true);
+        expect(spellCostEffectApplies(effect, 3, "fogo", [{ type: "dano", parts: [["2d6[fogo]", "frio"]] }])).toBe(false);
+        expect(spellCostEffectApplies(effect, 3, "fogo", [{ type: "formula", parts: [["2d6", "fogo"]] }])).toBe(false);
+        expect(spellCostEffectApplies("Linhagem Rubra Aprimorada", 3, "fogo")).toBe(true);
+    });
+});
 
 describe("vínculos de Foco e Especialização em Magia", () => {
     it("oferece apenas magias diferentes para outro Foco e apenas magias com Foco para Especialização", () => {

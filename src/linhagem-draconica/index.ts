@@ -30,6 +30,7 @@ import { getSocket, onSocketReady } from "@/socket";
 import { log, warn } from "@/utils/logging";
 import {
     LINHAGEM_ELEMENTS,
+    LINHAGEM_DRACONICA_ELEMENT_FLAG as ELEMENT_FLAG,
     type LinhagemElement,
     type LinhagemKind,
     isLinhagemElement,
@@ -43,8 +44,6 @@ import {
 import STYLES from "@/heranca-draconica/heranca-draconica.css?inline";
 
 const STYLES_ID = "t20-linhagem-draconica-styles";
-/** Flag no ATOR com o elemento escolhido (compartilhado pelas 3 versões). */
-const ELEMENT_FLAG = "linhagemDraconicaElement";
 export { ELEMENT_FLAG as LINHAGEM_DRACONICA_ELEMENT_FLAG };
 /** Flag nas AEs que criamos. */
 const AE_FLAG = "linhagemDraconica";
@@ -194,7 +193,7 @@ export async function syncLinhagem(actor: FoundryActor): Promise<void> {
             icon: "icons/magic/fire/beam-jet-stream-embers.webp",
             origin: aprimorada.uuid,
             transfer: false,
-            disabled: true, // estado default do checkbox onuse
+            disabled: false,
             changes: buildAprimoradaChanges(element),
             flags: {
                 tormenta20: {
@@ -211,7 +210,7 @@ export async function syncLinhagem(actor: FoundryActor): Promise<void> {
                     durationScene: false,
                     items: "",
                 },
-                [MODULE_ID]: { [AE_FLAG]: true, kind: "aprimorada" },
+                [MODULE_ID]: { [AE_FLAG]: true, kind: "aprimorada", element },
             },
         });
     }
@@ -365,9 +364,11 @@ async function reconcileActor(actor: FoundryActor): Promise<void> {
     const element = readLinhagemElement(actor);
     if (element) {
         // Garante AEs em dia (idempotente; barato o suficiente pra rodar no load).
-        const haveOurs = (actor.effects?.contents ?? [])
-            .filter((e) => (e.flags?.[MODULE_ID] as { [AE_FLAG]?: boolean } | undefined)?.[AE_FLAG]).length;
-        if (haveOurs !== powers.size) await syncLinhagem(actor);
+        const existing = (actor.effects?.contents ?? []).map(e => e.flags?.[MODULE_ID])
+            .filter(flags => flags?.[AE_FLAG]);
+        if (existing.length !== powers.size || existing.some(flags => flags?.kind === "aprimorada" && flags.element !== element)) {
+            await syncLinhagem(actor);
+        }
     } else {
         openLinhagemModal(actor);
     }

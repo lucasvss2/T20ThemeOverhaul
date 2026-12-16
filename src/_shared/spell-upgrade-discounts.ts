@@ -2,7 +2,8 @@ import { warn } from "@/utils/logging";
 import { MODULE_ID } from "@/constants";
 import { normalize } from "@/character-builder/rules";
 import { isArcaneSpell, type WynllaActor } from "@/atlas/wynlla-rules";
-import { halfSpellCost, spellCatalyst } from "./spell-cost-rules";
+import { LINHAGEM_DRACONICA_ELEMENT_FLAG } from "@/linhagem-draconica/format";
+import { halfSpellCost, spellCatalyst, spellCostEffectApplies, type SpellDamageRoll } from "./spell-cost-rules";
 
 interface UpgradeEffect {
     id?: string;
@@ -18,7 +19,8 @@ export interface UpgradeSpell {
     id?: string;
     actor?: unknown;
     flags?: FoundryItem["flags"];
-    system?: { escola?: string; tipo?: string; circulo?: number; resistencia?: { atributo?: string }; ativacao?: { custo?: number } };
+    system?: { escola?: string; tipo?: string; circulo?: number; rolls?: readonly SpellDamageRoll[];
+        resistencia?: { atributo?: string }; ativacao?: { custo?: number } };
     validOnUseEffects?: UpgradeEffect[];
 }
 
@@ -190,13 +192,22 @@ function availableCatalyst(name: string, item: UpgradeSpell): boolean {
     return !school || school === item.system?.escola;
 }
 
+function scopedCostEffectApplies(name: string, item: UpgradeSpell): boolean {
+    const actor = item.actor as Pick<FoundryActor, "flags"> | undefined;
+    const element = actor?.flags?.[MODULE_ID]?.[LINHAGEM_DRACONICA_ELEMENT_FLAG];
+    return spellCostEffectApplies(name, item.system?.circulo, element, item.system?.rolls);
+}
+
 const upgradeInputs = (form: HTMLElement) => [...form.querySelectorAll<HTMLInputElement>(".aprimoramentos-list li input:not([type=hidden])")];
 const upgradeName = (input: HTMLInputElement) => input.closest("li")?.querySelector(".item-name")?.textContent?.trim() ?? "";
 
-function syncCatalystChoices(form: HTMLElement, item: UpgradeSpell, preferred?: HTMLInputElement): boolean {
+function syncSpellEffectChoices(form: HTMLElement, item: UpgradeSpell, preferred?: HTMLInputElement): boolean {
     const inputs = upgradeInputs(form);
-    const legacy = inputs.filter(input => isAltaArcana(upgradeName(input)));
-    for (const input of legacy) {
+    const excluded = inputs.filter(input => {
+        const name = upgradeName(input);
+        return isAltaArcana(name) || !scopedCostEffectApplies(name, item);
+    });
+    for (const input of excluded) {
         input.checked = false;
         input.disabled = true;
         input.closest("li")!.hidden = true;
@@ -210,7 +221,7 @@ function syncCatalystChoices(form: HTMLElement, item: UpgradeSpell, preferred?: 
         input.checked = input === choice;
         input.closest("li")!.hidden = !allowed;
     }
-    return catalysts.length > 0 || legacy.length > 0;
+    return catalysts.length > 0 || excluded.length > 0;
 }
 
 function selectedUpgrades(form: HTMLElement): { costs: UseCost[]; cantrip: boolean } {
@@ -242,7 +253,7 @@ function dialogForm(app: UseDialog) {
 function displayDiscount(item: UpgradeSpell, form: HTMLFormElement): void {
     const total = form.querySelector<HTMLInputElement>(".total-cost .cost");
     if (!total || item.type !== "magia") return;
-    const managedEffects = syncCatalystChoices(form, item);
+    const managedEffects = syncSpellEffectChoices(form, item);
     const half = altaArcanaApplies(item);
     const { costs, cantrip } = selectedUpgrades(form);
     const native = nativeDiscounts(costs);
@@ -311,6 +322,7 @@ function patchCasting(): void {
             const quick = castClones.get(this)?.quick;
             return effects.filter(effect => {
                 const name = effect.name ?? "";
+                if (!scopedCostEffectApplies(name, this)) return false;
                 if (isAltaArcana(name) && effect.changes?.some(change => change.key === "custo" && change.value === "/2")) return false;
                 if (!spellCatalyst(name)) return true;
                 if (!availableCatalyst(name, this)) return false;
@@ -419,7 +431,7 @@ function install(): void {
         const form = dialogForm(this);
         if (form && this.item.type === "magia") form.addEventListener("click", event => {
             const input = event.target;
-            if (input instanceof HTMLInputElement && spellCatalyst(upgradeName(input))) syncCatalystChoices(form, this.item, input);
+            if (input instanceof HTMLInputElement && spellCatalyst(upgradeName(input))) syncSpellEffectChoices(form, this.item, input);
         }, { capture: true });
         updateSpellCostPreview(this.item, form);
     };
