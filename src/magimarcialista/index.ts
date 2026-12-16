@@ -80,6 +80,7 @@ export interface Actor {
         attributes?: { conjuracao?: string; pm?: { value?: number; temp?: number; atributos?: { car?: boolean } } };
     };
     getFlag(scope: string, key: string): unknown;
+    getRollData?(): { ataque?: string | number; semataque?: string | number };
     update(changes: Record<string, unknown>): Promise<unknown>;
     spendMana(amount: number): Promise<unknown>;
     toggleStatusEffect(id: string, options: { active: boolean }): Promise<unknown>;
@@ -234,7 +235,8 @@ export function patchRolls(proto: ItemPrototype, dialog: DialogClass): void {
             ui.notifications.info("Use a arma natural Mordida para o ataque normal. O ataque extra é oferecido após Agredir com outra arma.");
             return Promise.resolve(undefined);
         }
-        if (!actor?.isOwner || (!classLevel(actor) && !hasPower(actor, "taticas de matilha")) || (!isAttack(this) && this.type !== "magia")) {
+        if (!actor?.isOwner || (!isAttack(this) && this.type !== "magia")
+            || (!classLevel(actor) && !["taticas de matilha", "estilo de uma arma", "esgrima magica"].some(power => hasPower(actor, power)))) {
             return nativeRoll.call(this, action);
         }
         return runForActor(actor, async () => {
@@ -280,7 +282,7 @@ export function patchRolls(proto: ItemPrototype, dialog: DialogClass): void {
         const actor = this.actor;
         const ownUse = contextFor(this);
         const configured = data.options ?? {};
-        const restore = attackModifiers(this, configured, ownUse?.empowered, ownUse?.spend === "arcane");
+        const restore = attackModifiers(this, configured, { empowered: ownUse?.empowered, source: ownUse?.source });
         try {
             const result = await nativeAttack.call(this, data);
             if (configured.t20Flanking && actor && this.type === "arma" && hasPower(actor, "taticas de matilha")) {
@@ -296,7 +298,7 @@ export function patchRolls(proto: ItemPrototype, dialog: DialogClass): void {
     const nativeDamage = proto.rollDamage;
     proto.rollDamage = async function (this: Item, data?: { options?: Configuration }) {
         const ownUse = contextFor(this);
-        const restore = attackModifiers(this, data?.options ?? {}, ownUse?.empowered, ownUse?.spend === "arcane", true);
+        const restore = attackModifiers(this, data?.options ?? {}, { empowered: ownUse?.empowered, spendArcane: ownUse?.spend === "arcane", damage: true });
         try { return await nativeDamage.call(this, data); }
         finally { restore(); }
     };

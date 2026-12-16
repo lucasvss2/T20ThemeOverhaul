@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MODULE_ID } from "@/constants";
 import { TEMP_SPELL_FLAG } from "@/pocoes-pergaminhos";
 import { classSpell, currentCharges, patchRolls, type Actor, type Configuration, type Item, type ItemUse } from "@/magimarcialista";
-import { attackModifiers, castingPatch, didFailTest, faroDefenseBonus, insolenceActive, styleWeapon } from "@/magimarcialista/powers";
+import { attackModifiers, castingPatch, didFailTest, esgrimaAvailable, faroDefenseBonus, insolenceActive, styleWeapon } from "@/magimarcialista/powers";
 
 function power(name: string): Item {
     return { name, type: "poder", system: {} } as Item;
@@ -44,12 +44,12 @@ describe("Poderes na ficha e no uso nativo", () => {
     it("aplica Táticas de Matilha ao dano e à margem, com Estilo e Esgrima respeitando a mão livre", () => {
         const { actor, weapon } = fixture();
         const config: Configuration = { t20Flanking: true, t20Esgrima: true };
-        const restoreAttack = attackModifiers(weapon, config, true);
+        const restoreAttack = attackModifiers(weapon, config, { empowered: true });
         expect(weapon.system.criticoM).toBe(16);
         expect(weapon.system.rolls?.[0].parts).toEqual([["1d20"], ["atua", "car", ""], ["4", ""]]);
         restoreAttack();
         expect(weapon.system.criticoM).toBe(18);
-        const restoreDamage = attackModifiers(weapon, config, true, true, true);
+        const restoreDamage = attackModifiers(weapon, config, { empowered: true, spendArcane: true, damage: true });
         expect(weapon.system.rolls?.[1].parts).toEqual([["1d8", "perfuracao"], ["4", "perfuracao"], ["1d6", "perfuracao"]]);
         restoreDamage();
         expect(weapon.system.rolls?.[1].parts).toEqual([["1d8", "perfuracao"]]);
@@ -66,6 +66,42 @@ describe("Poderes na ficha e no uso nativo", () => {
         expect(insolenceActive(actor, true)).toBe(true);
         actor.items.contents.push({ type: "equipamento", system: { tipo: "pesada", equipado2: { type: "body", slot: 1.2 } } } as Item);
         expect(insolenceActive(actor, true)).toBe(false);
+    });
+
+    it("usa Atuação da arma original equipada, com os modificadores de um teste de ataque", () => {
+        const { actor, weapon } = fixture();
+        actor.getRollData = () => ({ ataque: "3", semataque: "5" });
+        const cloned = { ...weapon, id: undefined, system: { ...weapon.system, equipado2: { type: "hand", slot: 0 } } };
+        const config: Configuration = {};
+        const restore = attackModifiers(cloned, config, { empowered: true, source: weapon });
+        expect(cloned.system.rolls?.[0].parts).toEqual([["1d20"], ["atua", "car", ""], ["4", ""], ["-2", ""]]);
+        expect(config.onUseEffects?.map(effect => effect.description)).toEqual(["Magificação", "Estilo de Uma Arma", "Esgrima Mágica"]);
+        restore();
+        const keepLuta = attackModifiers(cloned, { t20Esgrima: false }, { empowered: true, source: weapon });
+        expect(cloned.system.rolls?.[0].parts[1][0]).toBe("luta");
+        keepLuta();
+    });
+
+    it("distingue Inspiração ativa do efeito legado e restringe Esgrima a ataques corpo a corpo", () => {
+        const { actor, weapon } = fixture();
+        actor.effects = { contents: [{ name: "Inspiração (Esgrima Mágica)" }, { name: "Inspiração (+2)", active: false }] };
+        expect(esgrimaAvailable(weapon)).toBe(false);
+        actor.effects.contents[1].active = true;
+        expect(esgrimaAvailable(weapon)).toBe(true);
+        weapon.system.proposito = "arremesso";
+        expect(esgrimaAvailable(weapon, true)).toBe(false);
+        weapon.system.proposito = "corpo-a-corpo-arremesso";
+        expect(esgrimaAvailable(weapon, true)).toBe(true);
+        weapon.system.equipado2!.slot = 12;
+        expect(esgrimaAvailable(weapon, true)).toBe(false);
+    });
+
+    it.each([[5, 2], [6, 3], [10, 3], [11, 4], [16, 5], [20, 5]])("aplica Magificação no nível %i com bônus de +%i", (level, bonus) => {
+        const { actor, weapon } = fixture();
+        actor.items.contents.find(item => item.type === "classe")!.system.niveis = level;
+        const restore = attackModifiers(weapon, {}, { empowered: true, damage: true });
+        expect(weapon.system.rolls?.[1].parts.at(-1)).toEqual([String(bonus), "perfuracao"]);
+        restore();
     });
 
     it("dispensa a Defesa de Desprevenido de Cego pelo Faro só em alcance curto", () => {

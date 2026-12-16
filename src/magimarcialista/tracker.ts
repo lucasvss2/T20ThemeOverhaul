@@ -202,8 +202,16 @@ export function addChargeControls(item: Item, root: HTMLElement, extraAttack?: b
     if (isAttack(item) && hasPower(actor, "faro")) checkbox(form, "t20Faro", "Faro: alvo com camuflagem total em alcance curto");
     const level = classLevel(actor);
     const charges = currentCharges(actor);
-    if (isAttack(item) && esgrimaAvailable(item, Boolean(level && charges.arcane && (charges.martial || item.type === "arma" && !extraAttack)))) {
-        checkbox(form, "t20Esgrima", "Esgrima Mágica: usar Atuação no lugar de Luta");
+    const attack = isAttack(item);
+    const outsideAggress = attack && level && actor.isOwner && !extraAttack && source.type === "arma"
+        ? checkbox(form, "t20NotAggress", "Ataque fora da ação Agredir")
+        : undefined;
+    const empowered = Boolean(level && charges.arcane && (charges.martial || outsideAggress));
+    if (attack && esgrimaAvailable(item, empowered, source)) {
+        const esgrima = checkbox(form, "t20Esgrima", "Esgrima Mágica: usar Atuação no lugar de Luta", level > 0);
+        outsideAggress?.addEventListener("change", () => {
+            esgrima.disabled = !esgrimaAvailable(item, empowered && (!!charges.martial || !outsideAggress.checked), source);
+        });
     }
     if (!level || !actor.isOwner) return;
     const spell = classSpell(source);
@@ -218,11 +226,8 @@ export function addChargeControls(item: Item, root: HTMLElement, extraAttack?: b
             refresh();
         }
     }
-    if (isAttack(item) && !spell) {
-        if (!extraAttack) {
-            if (item.type === "arma") checkbox(form, "t20NotAggress", "Ataque fora da ação Agredir");
-            else checkbox(form, "t20Aggress", "Ação Agredir (Cadência Magimarcial)");
-        }
+    if (attack && !spell) {
+        if (!extraAttack && item.type !== "arma") checkbox(form, "t20Aggress", "Ação Agredir (Cadência Magimarcial)");
         if (level >= 2 && charges.arcane) checkbox(form, "t20SpendCharge", `Bravado: gastar 1 carga arcana para causar +1d6 de dano (${charges.arcane} disponíveis)`);
     }
 }

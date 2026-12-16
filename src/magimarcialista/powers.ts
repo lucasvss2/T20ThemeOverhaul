@@ -47,17 +47,18 @@ export function insolenceActive(actor: Actor, slots: boolean): boolean {
 }
 
 function realInspiration(actor: Actor): boolean {
-    return Boolean(actor.effects?.contents.some(effect => !effect.disabled && (
+    return Boolean(actor.effects?.contents.some(effect => !effect.disabled && effect.active !== false && !legacyEffect(actor, effect.name ?? "") && (
         effect.flags?.[MODULE_ID]?.["inspiracao"] || /^inspiracao\b/.test(norm(effect.name ?? ""))
     )));
 }
 
-export function esgrimaAvailable(item: Item, empowered = false): boolean {
+export function esgrimaAvailable(item: Item, empowered = false, source = item): boolean {
     const actor = item.actor;
-    if (!actor || !hasPower(actor, "esgrima magica") || item.type !== "arma" || !["leve", "uma"].includes(item.system.empunhadura ?? "")) return false;
+    if (!actor || !hasPower(actor, "esgrima magica") || source.type !== "arma" || !["leve", "uma"].includes(source.system.empunhadura ?? "")) return false;
+    if (!source.system.proposito?.startsWith("corpo-a-corpo")) return false;
     const slots = Boolean(game.settings.get("tormenta20", "equipmentSlots"));
-    const twoHands = slots ? Math.floor(Number(item.system.equipado2?.slot)) === 12 : Number(item.system.equipado) === 2;
-    if (!equipped(item, slots) || item.system.proposito === "disparo" || twoHands) return false;
+    const twoHands = slots ? Math.floor(Number(source.system.equipado2?.slot)) === 12 : Number(source.system.equipado) === 2;
+    if (!equipped(source, slots) || twoHands) return false;
     return Boolean(item.system.rolls?.some(roll => roll.type === "ataque" && roll.parts[1]?.[0] === "luta"))
         && (empowered || realInspiration(actor));
 }
@@ -67,32 +68,47 @@ function label(config: Configuration, description: string, cost = 0): void {
     if (!config.onUseEffects.some(entry => entry.description === description)) config.onUseEffects.push({ description, cost, qty: 1 });
 }
 
-export function attackModifiers(item: Item, config: Configuration, empowered?: boolean, spendArcane = false, damage = false): () => void {
+interface AttackModifiers {
+    source?: Item;
+    empowered?: boolean;
+    spendArcane?: boolean;
+    damage?: boolean;
+}
+
+export function attackModifiers(item: Item, config: Configuration, { source = item, empowered, spendArcane, damage }: AttackModifiers = {}): () => void {
     const actor = item.actor;
     if (!actor?.isOwner) return () => {};
     const charges = currentCharges(actor);
-    const magification = classLevel(actor) && (empowered ?? (charges.martial > 0 && charges.arcane > 0));
-    const magificationBonus = magification ? 2 + Math.floor(classLevel(actor) / 5) : 0;
+    const level = classLevel(actor);
+    const magification = level > 0 && (empowered ?? (charges.martial > 0 && charges.arcane > 0));
+    const magificationBonus = magification ? 2 + Math.floor((level - 1) / 5) : 0;
     const pack = isAttack(item) && config.t20Flanking && hasPower(actor, "taticas de matilha");
-    const styles = !damage && item.type === "arma" && Boolean(item.id) && styleWeapon(actor, Boolean(game.settings.get("tormenta20", "equipmentSlots")))?.id === item.id;
-    const esgrima = !damage && config.t20Esgrima && esgrimaAvailable(item, Boolean(magification));
+    const style = !damage && source.type === "arma" && !!source.id && styleWeapon(actor, Boolean(game.settings.get("tormenta20", "equipmentSlots")))?.id === source.id;
+    const esgrima = !damage && (config.t20Esgrima ?? (level > 0)) && esgrimaAvailable(item, magification, source);
+    const rollData = esgrima ? actor.getRollData?.() : undefined;
+    // A Atuação da ficha inclui modificadores exclusivos de testes fora de ataque.
+    const attackAdjustment = (Number(rollData?.ataque) || 0) - (Number(rollData?.semataque) || 0);
     const restore: Array<[RollPart, string[][]]> = [];
     for (const roll of item.system.rolls ?? []) {
         if (roll.type !== (damage ? "dano" : "ataque") || !roll.parts[0]?.[0]) continue;
         const type = roll.parts[0]?.[1] ?? "";
         if (damage && /^(cura|perda)/.test(type)) continue;
-        const flat = magificationBonus + (damage && pack ? 2 : 0) + (styles ? 2 : 0);
-        if (!flat && !(damage && spendArcane) && !(esgrima && roll.parts[1]?.[0] === "luta")) continue;
+        const flat = magificationBonus + (damage && pack ? 2 : 0) + (style ? 2 : 0);
+        const usePerformance = esgrima && roll.parts[1]?.[0] === "luta";
+        if (!flat && !(damage && spendArcane) && !usePerformance) continue;
         restore.push([roll, roll.parts]);
         roll.parts = roll.parts.map(part => [...part]);
         if (flat) roll.parts.push([String(flat), damage ? type : ""]);
         if (damage && spendArcane) roll.parts.push(["1d6", type]);
-        if (esgrima && roll.parts[1]?.[0] === "luta") roll.parts[1] = ["atua", actor.system.pericias?.atua?.atributo ?? "car", ""];
+        if (usePerformance) {
+            roll.parts[1] = ["atua", actor.system.pericias?.atua?.atributo ?? "car", ""];
+            if (attackAdjustment) roll.parts.push([String(attackAdjustment), ""]);
+        }
     }
     const margin = item.system.criticoM;
     if (!damage && pack && item.type === "arma" && margin) item.system.criticoM = Math.max(1, Number(margin) - 2);
     if (restore.length && magification) label(config, "Magificação");
-    if (restore.length && styles) label(config, "Estilo de Uma Arma");
+    if (restore.length && style) label(config, "Estilo de Uma Arma");
     if (restore.length && esgrima) label(config, "Esgrima Mágica");
     if (pack) label(config, "Táticas de Matilha — dano e ameaça");
     if (restore.length && damage && spendArcane) label(config, "Bravado Magimarcial — carga arcana");
