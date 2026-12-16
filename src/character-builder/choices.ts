@@ -5,7 +5,7 @@ import { canCastArcaneClass, isWynllaPower } from "@/atlas/wynlla-rules";
 import { SCHOOLS, validSchools } from "./spell-schools";
 import { cardPicker, descriptionText, entryCard, wireCardPickers } from "./cards";
 import { classDecisionItems, classDecisionSteps, classDecisionTraining, EMPTY_CLASS_DECISIONS, lineageName, lineageUpgrade, recordedClassDecisions, type ClassDecisions } from "./class-decisions";
-import { ALMA_LIVRE, almaLivreLevel, classPowerGrant, KOBOLD_TALENTS, type AlmaLivre, type ClassPowerGrant, type PowerAccess } from "./class-power-access";
+import { ABANDONED_KNIGHT_ABILITIES, ALMA_LIVRE, almaLivreLevel, CAVALEIRO_BANDIDO, classPowerGrant, KOBOLD_TALENTS, type AlmaLivre, type ClassPowerGrant, type PowerAccess } from "./class-power-access";
 import { T20_SKILLS } from "@/hidden-test/skills";
 import { tierAboveIniciante } from "@/tradicao-perdida/format";
 
@@ -28,6 +28,7 @@ export interface LevelChoice extends ClassDecisions {
     almaLivreDonor?: string;
     almaLivre?: AlmaLivre;
     grantedClassPowers?: string[];
+    grantedDeityPower?: string;
     koboldTalentTier?: number;
 }
 
@@ -53,13 +54,20 @@ function automaticLevelItems(catalog: CharacterCatalog, className: string, class
     const feudal = lord && ![...known].some(name => /^autoridade feudal(?: |$)/.test(name))
         ? catalog.list(entry => entry.type === "poder" && entry.category === "classe" && normalize(entry.subtype) === "cavaleiro"
             && /^autoridade feudal(?: |$)/.test(normalize(entry.name)))[0]?.uuid : undefined;
-    return [...classAbilities(catalog, className, classLevel), ...classDecisionItems(choice), ...(choice.additionalAbilities ?? []), ...(feudal ? [feudal] : [])]
-        .filter(id => !known.has(normalize(catalog.entries.get(id)?.name ?? "")));
+    const powers = [choice.power, ...(choice.grantedClassPowers ?? [])].map(id => normalize(catalog.entries.get(id)?.name ?? ""));
+    const bandit = powers.includes(CAVALEIRO_BANDIDO) || known.has(CAVALEIRO_BANDIDO);
+    const sneak = bandit ? classAbilities(catalog, "Ladino", 1).find(id => normalize(catalog.entries.get(id)?.name ?? "") === "ataque furtivo") : undefined;
+    return [...classAbilities(catalog, className, classLevel), ...classDecisionItems(choice), ...(choice.additionalAbilities ?? []), ...(feudal ? [feudal] : []), ...(sneak ? [sneak] : [])]
+        .filter(id => {
+            const name = normalize(catalog.entries.get(id)?.name ?? "");
+            return !known.has(name) && !(bandit && ABANDONED_KNIGHT_ABILITIES.includes(name));
+        });
 }
 
 export function levelGrantedItems(catalog: CharacterCatalog, className: string, classLevel: number, choice: LevelChoice, known: ReadonlySet<string> = new Set()): string[] {
     const automatic = automaticLevelItems(catalog, className, classLevel, choice, known);
-    return [...new Set([...automatic, choice.power, choice.bonusPower, ...(choice.grantedClassPowers ?? []), ...learnedSpells(choice)].filter((id): id is string => Boolean(id)))];
+    return [...new Set([...automatic, choice.power, choice.bonusPower, choice.grantedDeityPower, ...(choice.grantedClassPowers ?? []), ...learnedSpells(choice)]
+        .filter((id): id is string => Boolean(id)))];
 }
 
 export function powerMinimums(entry: CatalogEntry): string {
@@ -100,6 +108,7 @@ export function powerChoices(catalog: CharacterCatalog, className: string, class
         if (known.has(key) && !/pode escolher este poder (outras|mais|várias) vezes|quantas vezes quiser|uma vez por patamar/i.test(description)) return false;
         if (key === "paladino do reino" && !trained.has("nobr")) return false;
         if (key === "cavaleiro sagrado" && (!trained.has("reli") || !access.paladinDevotion)) return false;
+        if (key === CAVALEIRO_BANDIDO && !ABANDONED_KNIGHT_ABILITIES.every(name => learnedNames.has(name))) return false;
         const requirements = normalize(powerMinimums(entry));
         const qualifies = (owner: string, effectiveLevel: number) => requirements.split(/\s*[,;]\s*(?![^()]*\))/).every(requirement => {
             const alternatives = requirement.includes(" ou ");
@@ -129,7 +138,8 @@ export function grantedClassPowerChoices(catalog: CharacterCatalog, grant: Class
     const donors = grant.donor ? [grant.donor] : [...new Set(playerClassEntries(catalog).map(entry => classPowerGroup(entry.name)))]
         .filter(group => group !== grant.otherThan);
     const choices = donors.flatMap(donor => powerChoices(catalog, donor, grant.level, characterLevel, known, attrs, trained,
-        entry => entry.category === "classe" && !(access.canCast === false && normalize(entry.name).startsWith("conhecimento magico")),
+        entry => entry.category === "classe" && (!grant.powerPrefix || normalize(entry.name).startsWith(grant.powerPrefix))
+            && !(access.canCast === false && normalize(entry.name).startsWith("conhecimento magico")),
         { ...access, almaLivre: undefined }));
     return [...new Map(choices.map(entry => [entry.uuid, entry])).values()].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 }
@@ -153,7 +163,7 @@ export async function chooseAlmaLivreClass(catalog: CharacterCatalog, title: str
     const options = [...classes].map(([value, entry]) => entryCard({ value, label: entry.name, source: entry.source }, entry))
         .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
     return step({ title: title + " · Alma Livre", back, close,
-        content: '<p>Escolha a classe. Em um avanço futuro, você poderá usar a escolha normal do nível para pegar um poder dela. Para os pré-requisitos dessa classe, use seu nível de personagem menos quatro.</p>'
+        content: '<p>Escolha a classe. Em um avanço futuro, você poderá usar a escolha normal do nível para pegar um poder dela. Para os pré-requisitos dessa classe, use seu nível de personagem menos quatro, com mínimo de 1.</p>'
             + cardPicker("almaLivreClass", "Classe de Alma Livre", options, selected), setup: wireCardPickers,
         save(data) { save(value(data, "almaLivreClass")); },
         validate(data) { if (!options.some(option => option.value === value(data, "almaLivreClass"))) return "Escolha uma classe para Alma Livre."; },
@@ -310,7 +320,8 @@ export async function chooseLevel(args: {
     const powerAccess = (): PowerAccess => ({ ...args.powerAccess, canCast: !!allowed() || args.powerAccess?.canCast, almaLivre: undefined });
     let almaLivrePower = "";
     const sourceLevel = () => almaLivrePower ? almaLivreLevel(level) : classLevel();
-    const powerKnown = () => new Set([...known, pathName(), ...automaticLevelItems(catalog, className(), classLevel(), choice, known)
+    const powerKnown = () => new Set([...known, pathName(), ...automaticLevelItems(catalog, className(), classLevel(),
+        { ...choice, power: "", grantedClassPowers: [] }, known)
         .map(id => normalize(catalog.entries.get(id)?.name ?? ""))]);
     const availableGrants = (grant: ClassPowerGrant, taken: string[]) => {
         const learned = new Set([...powerKnown(), ...taken.map(id => normalize(catalog.entries.get(id)?.name ?? ""))]);
@@ -320,7 +331,9 @@ export async function chooseLevel(args: {
     const matchesSpell = (entry: CatalogEntry, casting: NonNullable<ReturnType<typeof allowed>>) => {
         const blessedCircle = known.has("heranca superior") || powerName() === "heranca superior" || known.has("linhagem abencoada superior") ? 5
             : known.has("heranca aprimorada") || powerName() === "heranca aprimorada" || known.has("linhagem abencoada aprimorada") ? 3 : 1;
-        return spellFitsClass(entry, casting.type, casting.circle, pathName(), lineage(), casting.schools, blessedCircle);
+        const armadilheiro = known.has("dom de armadilheiro") || normalize(catalog.entries.get(choice.bonusPower ?? "")?.name ?? "") === "dom de armadilheiro";
+        const trapSpell = armadilheiro && casting.type === "div" && normalize(entry.name) === "conjurar armadilha" ? { ...entry, category: "div" } : entry;
+        return spellFitsClass(trapSpell, casting.type, casting.circle, pathName(), lineage(), casting.schools, blessedCircle);
     };
     const necromancyError = (ids: string[], finalCount = ids.length) => {
         if (pathName() !== "necromante") return;
@@ -337,7 +350,7 @@ export async function chooseLevel(args: {
                 if (id !== choice.classId) Object.assign(choice, EMPTY_CLASS_DECISIONS(), { classId: id, power: "", spells: [], attribute: "", schools: [], lineage: undefined,
                     dragonElement: undefined, patron: undefined, affinity: undefined, secondaryAffinity: undefined, terrains: undefined, milestones: undefined, bonusPower: undefined, bonusSpell: undefined,
                     automaticSpells: undefined, powerSpells: undefined, castingPath: undefined, additionalAbilities: undefined, bonusAttributes: undefined,
-                    grantedClassPowers: undefined, almaLivreDonor: undefined, almaLivre: undefined, koboldTalentTier: undefined });
+                    grantedClassPowers: undefined, grantedDeityPower: undefined, almaLivreDonor: undefined, almaLivre: undefined, koboldTalentTier: undefined });
                 save();
             },
             validate() { if (!classes.some(option => option.value === choice.classId)) return "Escolha a classe."; },
@@ -483,11 +496,29 @@ export async function chooseLevel(args: {
         { show: async back => {
             const bonus = extraPower();
             if (!bonus || !bonus.entries.length) { delete choice.bonusPower; return "skip"; }
-            return step({ title: title + " · " + bonus.label, back, close, confirm: magicPower() ? "Próximo" : "Concluir escolhas",
+            return step({ title: title + " · " + bonus.label, back, close,
+                confirm: magicPower() || bonus.entries.some(entry => classPowerGrant(entry.name, className(), classLevel(), level)) ? "Próximo" : "Concluir escolhas",
                 content: cardPicker("bonusPower", bonus.label, bonus.entries.map(entry => entryCard({ value: entry.uuid, label: entry.name, source: entry.source }, entry)), choice.bonusPower ?? ""),
-                setup: wireCardPickers, save(data) { choice.bonusPower = value(data, "bonusPower"); save(); },
+                setup: wireCardPickers,
+                save(data) {
+                    const selected = value(data, "bonusPower");
+                    if (choice.bonusPower !== selected) delete choice.grantedDeityPower;
+                    choice.bonusPower = selected;
+                    save();
+                },
                 validate() { if (!bonus.entries.some(entry => entry.uuid === choice.bonusPower)) return "Escolha um poder elegível."; },
             });
+        } },
+        { show: async back => {
+            const power = catalog.entries.get(choice.bonusPower ?? "");
+            const grant = power && classPowerGrant(power.name, className(), classLevel(), level);
+            if (!power || !grant) { delete choice.grantedDeityPower; return "skip"; }
+            const options = availableGrants(grant, [choice.power, ...(choice.grantedClassPowers ?? [])]);
+            if (!options.length) { delete choice.grantedDeityPower; return "skip"; }
+            return chooseGrantedClassPower(title, power.name, options, choice.grantedDeityPower ?? "", id => {
+                choice.grantedDeityPower = id;
+                save();
+            }, back, close);
         } },
         { show: async back => {
             const casting = allowed();

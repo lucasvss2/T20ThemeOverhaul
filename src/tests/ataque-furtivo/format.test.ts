@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rogueLevel, sneakDice, scaleSneakRolls, advanceAnalysis, analysisMatches, type Analysis } from "@/ataque-furtivo/format";
+import { rogueLevel, sneakDice, sneakLevel, scaleSneakRolls, advanceAnalysis, analysisMatches, type Analysis } from "@/ataque-furtivo/format";
 
 const actor = (level: number) => ({ items: { contents: [{ name: "Ladino", type: "classe", system: { niveis: level } }, { name: "Guerreiro", type: "classe", system: { niveis: 10 } }] } });
 const analysis = (): Analysis => ({ casterUuid: "Actor.rogue", targetUuid: "Actor.target", targetTokenUuid: "Scene.s.Token.t", targetName: "Alvo", sceneId: "s", combatId: "c", endsRemaining: 2 });
@@ -31,6 +31,13 @@ describe("Ataque Furtivo — tabela do Ladino", () => {
         expect(scaleSneakRolls(rolls, 0)).toBe(rolls);
         expect(scaleSneakRolls(rolls, 5)?.[0].parts?.[0]).toEqual(["3d6", "dano", ""]);
         expect(rolls[0].parts[0][0]).toBe("7d6");
+    });
+    it("usa o nível de cavaleiro somente ao calcular o Ataque Furtivo de Cavaleiro Bandido", () => {
+        const knight = { name: "Cavaleiro", type: "classe", system: { niveis: 7 } };
+        const brigand = { items: { contents: [knight, { name: "Cavaleiro Bandido", type: "poder" }] } };
+        expect(sneakLevel({ items: { contents: [knight] } }, "Ataque Furtivo")).toBe(0);
+        expect(rogueLevel(brigand)).toBe(0);
+        expect(sneakDice(sneakLevel(brigand, "Ataque Furtivo"))).toBe(4);
     });
 });
 

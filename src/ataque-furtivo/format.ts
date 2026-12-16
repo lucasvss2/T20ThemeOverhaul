@@ -38,7 +38,14 @@ export function rogueLevel(actor?: ClassActor | null): number {
         .reduce((sum, i) => sum + Math.max(0, Number(i.system?.niveis) || 0), 0));
 }
 export function sneakLevel(actor: ClassActor | null | undefined, powerName?: string): number {
-    return named(powerName, "ataque furtivo brutal") ? capangaLevel(actor) : rogueLevel(actor);
+    if (named(powerName, "ataque furtivo brutal")) return capangaLevel(actor);
+    const items = actor?.items?.contents ?? [];
+    const brigand = items.some(item => item.type === "poder" && named(item.name, "cavaleiro bandido"));
+    if (!brigand) return rogueLevel(actor);
+    const takesPaladinLevel = items.some(item => item.type === "poder" && named(item.name, "paladino do reino"));
+    const levels = items.filter(item => item.type === "classe" && (named(item.name, "cavaleiro") || named(item.name, "vassalo")
+        || takesPaladinLevel && named(item.name, "paladino"))).map(item => Number(item.system?.niveis) || 0);
+    return Math.min(20, Math.max(rogueLevel(actor), ...levels));
 }
 export function sneakDice(level: number): number { return Math.ceil(Math.max(0, Math.min(20, level)) / 2); }
 

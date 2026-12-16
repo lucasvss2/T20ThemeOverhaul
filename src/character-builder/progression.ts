@@ -3,7 +3,7 @@ import { chooseWynllaSpell } from "@/atlas/wynlla";
 import { isWynllaPower, isWynllaSpellChoice, WYNLLA_SPELL_FLAG } from "@/atlas/wynlla-rules";
 import { T20Overlay } from "@/overlay/T20Overlay";
 import { warn } from "@/utils/logging";
-import { CharacterCatalog } from "./catalog";
+import { CharacterCatalog, type ItemSource } from "./catalog";
 import { chooseLevel, entryOptions, learnedSpellTradition, levelGrantedItems, playerClassEntries, values, type LevelChoice } from "./choices";
 import { checkboxes, ensureBuilderStyles, step } from "./dialog";
 import { ageBand, canAdvanceClass, MAX_LEVEL, normalize, resourceAfterAdvance, spellAllowance, spellcastingAttribute } from "./rules";
@@ -12,7 +12,7 @@ import { CHARACTER_SCHOOLS_FLAG, MAGIMARCIAL_SCHOOLS_FLAG, validSchools } from "
 import { allowsMinorDevotee, isDivineClass } from "@/divindades/minor-catalog";
 import { hasClass, worshipedMinorDeity } from "@/divindades/minor-runtime";
 import { CLASS_DECISIONS_FLAG, classDecisionTraining, decisionData, type ClassDecisions } from "./class-decisions";
-import { acceptsPaladins, ALMA_LIVRE, ALMA_LIVRE_FLAG, KOBOLD_TALENTS_FLAG, readAlmaLivre } from "./class-power-access";
+import { ABANDONED_KNIGHT_ABILITIES, acceptsPaladins, ALMA_LIVRE, ALMA_LIVRE_FLAG, CAVALEIRO_BANDIDO, KOBOLD_TALENTS_FLAG, readAlmaLivre } from "./class-power-access";
 import { LINHAGEM_DRACONICA_ELEMENT_FLAG, readLinhagemElement, syncLinhagem } from "@/linhagem-draconica";
 
 export const PROGRESSION_SETTING = "characterLevelRequests";
@@ -189,6 +189,11 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
         throw new Error("A escolha de Alma Livre mudou. Abra a subida de nível novamente.");
     }
     const created = added.filter(item => !actor.items?.get(item._id));
+    const bandit = created.some(item => item.type === "poder" && normalize(item.name) === CAVALEIRO_BANDIDO);
+    const abandoned = bandit ? (actor.items?.contents ?? []).filter(item => item.type === "poder" && item.system.tipo === "ability"
+        && ABANDONED_KNIGHT_ABILITIES.includes(normalize(item.name))).map(item => ({
+            id: item.id, source: (item as FoundryItem & { toObject(): ItemSource }).toObject(),
+        })) : [];
     let advancedExisting = false;
     let increasedAttribute = false;
     let changedDragonElement = false;
@@ -201,6 +206,7 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
             advancedExisting = true;
         }
         if (actor.nivel !== current.level + 1) throw new Error("O novo nível da ficha divergiu do plano de progressão.");
+        if (abandoned.length) await actor.deleteEmbeddedDocuments("Item", abandoned.map(item => item.id));
         if (attributes.length) {
             await actor.update(Object.fromEntries(Object.entries(originalAttributes).map(([key, base]) => [key, Number(base) + 1])));
             increasedAttribute = true;
@@ -231,6 +237,7 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
             if (advancedExisting && existing) await actor.updateEmbeddedDocuments("Item", [{ _id: existing.id, "system.niveis": classLevel - 1 }]);
             const createdIds = created.filter(item => actor.items?.get(item._id)).map(item => item._id);
             if (createdIds.length) await actor.deleteEmbeddedDocuments("Item", createdIds);
+            await embedCharacterItems(actor, abandoned.filter(item => !actor.items?.get(item.id)).map(item => item.source));
             if (changedDragonElement) {
                 await actor.update(originalDragonElement ? { [`flags.${MODULE_ID}.${LINHAGEM_DRACONICA_ELEMENT_FLAG}`]: originalDragonElement }
                     : { [`flags.${MODULE_ID}.-=${LINHAGEM_DRACONICA_ELEMENT_FLAG}`]: null });

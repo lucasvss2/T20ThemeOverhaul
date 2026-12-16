@@ -7,7 +7,7 @@ import { warn } from "@/utils/logging";
 import { CharacterCatalog, CUSTOM_ORIGIN, type CatalogEntry, type ItemSource } from "./catalog";
 import { ageBand, ageSummary, ATTRIBUTE_KEYS, ATTRIBUTES, classPowerGroup, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, spellcastingAttribute, startingClassSkills, zeroAttributes, type Attribute } from "./rules";
 import { checklist, classAbilities, chooseAlmaLivreClass, chooseGrantedClassPower, chooseLevel, entryOptions, grantedClassPowerChoices, koboldTalents, learnedSpells, learnedSpellTradition, levelGrantedItems, playerClassEntries, powerCandidates, powerChoices, spellCards, value, values, type LevelChoice } from "./choices";
-import { acceptsPaladins, ALMA_LIVRE, ALMA_LIVRE_FLAG, classPowerGrant, KOBOLD_TALENTS_FLAG, type AlmaLivre } from "./class-power-access";
+import { ABANDONED_KNIGHT_ABILITIES, acceptsPaladins, ALMA_LIVRE, ALMA_LIVRE_FLAG, CAVALEIRO_BANDIDO, classPowerGrant, KOBOLD_TALENTS_FLAG, type AlmaLivre } from "./class-power-access";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
 import { raceGrants, racialAttributeChoiceCount } from "./race-options";
 import { chooseAttributes, initialAttributeSelection, type AttributeMethod } from "./attribute-step";
@@ -585,6 +585,16 @@ export async function openCharacterCreator(): Promise<void> {
     const paladinDevotion = acceptsPaladins(devotion?.name ?? "", deity);
     const powerAccess = { paladinDevotion, deity: devotion?.name ?? "", shieldProficiency: HEAVY_CLASSES.has(normalize(initial.name)) || draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!)) };
     const knownPowers = () => new Set([...ids].map(id => normalize(catalog.entries.get(id)?.name ?? "")));
+    const applyKnightExchange = () => {
+        const known = knownPowers();
+        if (!known.has(CAVALEIRO_BANDIDO)) return;
+        const sneak = classAbilities(catalog, "Ladino", 1).find(id => normalize(catalog.entries.get(id)?.name ?? "") === "ataque furtivo");
+        if (sneak && !known.has("ataque furtivo")) ids.add(sneak);
+        for (const id of ids) {
+            const entry = catalog.entries.get(id);
+            if (entry?.category === "ability" && ABANDONED_KNIGHT_ABILITIES.includes(normalize(entry.name))) ids.delete(id);
+        }
+    };
     let almaLivre: AlmaLivre | undefined;
     const koboldTalentTiers = normalize(race.name) === "kobolds" ? [] as number[] : undefined;
     if (koboldTalentTiers) {
@@ -617,6 +627,7 @@ export async function openCharacterCreator(): Promise<void> {
         while (grant) {
             const options = grantedClassPowerChoices(catalog, grant, level, knownPowers(), attrs, trained, context);
             if (!options.length) {
+                if (grant.powerPrefix) return true;
                 ui.notifications.warn(`Nenhum poder elegível para ${parent.name}. Revise os pré-requisitos e tente novamente.`);
                 return false;
             }
@@ -631,7 +642,8 @@ export async function openCharacterCreator(): Promise<void> {
     };
     const startingPowers = new Set(ids);
     const startingGrants = [...ids].map(id => catalog.entries.get(id))
-        .filter((entry): entry is CatalogEntry => Boolean(entry && normalize(entry.name) === "diferentao"));
+        .filter((entry): entry is CatalogEntry => Boolean(entry && (normalize(entry.name) === "diferentao"
+            || entry.category === "concedido" && classPowerGrant(entry.name, initial.name, 1, 1))));
     if (draft.specialOrigin?.origin === "futura lenda") for (const id of draft.specialOrigin.picks) {
         const entry = catalog.entries.get(id);
         if (entry && classPowerGrant(entry.name, initial.name, 1, 1)) startingGrants.push(entry);
@@ -659,6 +671,7 @@ export async function openCharacterCreator(): Promise<void> {
         const className = catalog.entries.get(choice.classId)?.name ?? "";
         const classLevel = plans.get(choice.classId) ?? 1;
         for (const id of levelGrantedItems(catalog, className, classLevel, choice)) ids.add(id);
+        applyKnightExchange();
         const casting = spellAllowance(className, classLevel, choice.castingPath);
         for (const id of spells) {
             spellTraditions.set(id, learnedSpellTradition(choice, catalog, id, casting?.type ?? "div"));
@@ -751,6 +764,7 @@ export async function openCharacterCreator(): Promise<void> {
             return normalize(chosenPower.subtype) === classPowerGroup(name) || normalize(chosenPower.subtype) === normalize(name);
         }).map(([, level]) => level));
         if (!await resolvePowerGrant(chosenPower, chosenPower.subtype, equivalentLevel, final, spellTraditions.size > 0)) return;
+        applyKnightExchange();
         if (draft.cosmopolitanPower === raise?.uuid) increases[increase] = (increases[increase] ?? 0) + 1;
     }
     let wynllaSpell: string | null = null;
