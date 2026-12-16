@@ -25,11 +25,12 @@ export interface UpgradeSpell {
 type Discount = (item: UpgradeSpell) => number;
 type DiscountScope = "upgrades" | "spell" | "upgradeMana";
 type Accumulation = "highest" | "cumulative" | "withBase";
-interface Allowance { label: string; amount: number; scope: DiscountScope; accumulation: Accumulation; native?: UseCost }
+type DiscountSource = "masterOfSchool" | "staffOfPower";
+interface Allowance { label: string; amount: number; scope: DiscountScope; accumulation: Accumulation; source?: DiscountSource; native?: UseCost }
 interface UseCost { description?: unknown; cost?: unknown }
 type NativeAllowance = Allowance & { native: UseCost };
 interface CastDiscount { allowances: Allowance[]; quick: boolean; spellId?: string; nativeCredits?: Map<string, number> }
-const discounts = new Map<string, { evaluate: Discount; scope: DiscountScope; accumulation: Accumulation }>();
+const discounts = new Map<string, { evaluate: Discount; scope: DiscountScope; accumulation: Accumulation; source?: DiscountSource }>();
 const preparingCast = new WeakMap<UpgradeSpell, CastDiscount>();
 const castClones = new WeakMap<UpgradeSpell, CastDiscount>();
 const displayNotes = new WeakMap<HTMLElement, HTMLParagraphElement>();
@@ -54,11 +55,19 @@ function available(item: UpgradeSpell): Allowance[] {
     if (cast) return cast.allowances;
     if (item?.type !== "magia") return [];
     const active: Allowance[] = [];
-    for (const [label, { evaluate, scope, accumulation }] of discounts) {
+    for (const [label, { evaluate, scope, accumulation, source }] of discounts) {
         const amount = positiveCost(evaluate(item));
-        if (amount) active.push({ label, amount, scope, accumulation });
+        if (amount) active.push({ label, amount, scope, accumulation, source });
     }
     return active;
+}
+
+function cappedDiscounts(allowances: readonly Allowance[], remaining: number): Allowance[] {
+    return allowances.flatMap(allowance => {
+        const amount = Math.min(allowance.amount, remaining);
+        remaining -= amount;
+        return amount > 0 ? [{ ...allowance, amount }] : [];
+    });
 }
 
 export function selectedDiscounts(total: number, upgradeCost: number, allowances: readonly Allowance[]): Allowance[] {
@@ -73,6 +82,8 @@ export function selectedDiscounts(total: number, upgradeCost: number, allowances
     let highest: Allowance | undefined;
     let base: Allowance | undefined;
     let withBase: Allowance | undefined;
+    let schoolMaster: Allowance | undefined;
+    let powerStaff: Allowance | undefined;
     const cumulative: Allowance[] = [];
     // O mínimo de 1 PM vale para a conjuração inteira, inclusive os aprimoramentos.
     const baseRoom = Math.max(0, total - upgradeCost);
@@ -83,20 +94,20 @@ export function selectedDiscounts(total: number, upgradeCost: number, allowances
         const applicable = { ...allowance, amount };
         if (allowance.accumulation === "cumulative") cumulative.push(applicable);
         else {
+            if (allowance.source === "masterOfSchool") schoolMaster = applicable;
+            if (allowance.source === "staffOfPower") powerStaff = applicable;
             if (amount > (highest?.amount ?? 0)) highest = applicable;
             if (allowance.accumulation === "withBase" && amount > (withBase?.amount ?? 0)) withBase = applicable;
             const baseAmount = Math.min(amount, baseRoom);
             if (allowance.scope === "spell" && baseAmount > (base?.amount ?? 0)) base = { ...applicable, amount: baseAmount };
         }
     }
-    const mutuallyCompatible = base && withBase && base.amount + withBase.amount > (highest?.amount ?? 0) ? [base, withBase]
-        : highest ? [highest] : [];
-    const reductions = [...mutuallyCompatible, ...cumulative].flatMap(allowance => {
-        const amount = Math.min(allowance.amount, remaining);
-        remaining -= amount;
-        return amount ? [{ ...allowance, amount }] : [];
-    });
-    return [...funding, ...reductions];
+    // Jogo do Ano, p. 337: o Cajado do Poder acumula especificamente com Mestre em Escola.
+    const staffPair = schoolMaster && powerStaff ? [schoolMaster, powerStaff] : [];
+    const alternatives = [highest ? [highest] : [], staffPair];
+    if (base && withBase) alternatives.push([base, withBase], [...cappedDiscounts(staffPair, baseRoom), withBase]);
+    const compatible = alternatives.reduce((best, candidate) => sumDiscounts(candidate) > sumDiscounts(best) ? candidate : best);
+    return [...funding, ...cappedDiscounts([...compatible, ...cumulative], remaining)];
 }
 
 const sumDiscounts = (allowances: readonly Allowance[]) => allowances.reduce((sum, allowance) => sum + allowance.amount, 0);
@@ -393,12 +404,12 @@ export function registerUpgradeMana(label: string, allowance: Discount): void {
     registerDiscount(label, allowance, "upgradeMana");
 }
 
-export function registerSpellDiscount(label: string, discount: Discount, { cumulative = false } = {}): void {
-    registerDiscount(label, discount, "spell", cumulative ? "cumulative" : "highest");
+export function registerSpellDiscount(label: string, discount: Discount, { cumulative = false, source }: { cumulative?: boolean; source?: DiscountSource } = {}): void {
+    registerDiscount(label, discount, "spell", cumulative ? "cumulative" : "highest", source);
 }
 
-function registerDiscount(label: string, evaluate: Discount, scope: DiscountScope, accumulation: Accumulation = "highest"): void {
-    discounts.set(label, { evaluate, scope, accumulation });
+function registerDiscount(label: string, evaluate: Discount, scope: DiscountScope, accumulation: Accumulation = "highest", source?: DiscountSource): void {
+    discounts.set(label, { evaluate, scope, accumulation, source });
     if (installed) return;
     installed = true;
     Hooks.once("ready", install);

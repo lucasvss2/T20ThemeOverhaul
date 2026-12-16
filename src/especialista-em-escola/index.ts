@@ -172,7 +172,7 @@ export function setupSchoolSpecialist(): void {
     registerSpellDiscount(SCHOOL_POWERS.master.name, spell => {
         const actor = spell.actor as FoundryActor | undefined;
         return actor ? schoolMasterDiscount(actor, spell, spell.system?.escola) : 0;
-    });
+    }, { source: "masterOfSchool" });
     Hooks.on("createItem", (doc, options, userId) => {
         const item = doc as OwnedPower;
         if (userId === game.user?.id && !(options as { t20CharacterBuilder?: boolean } | undefined)?.t20CharacterBuilder

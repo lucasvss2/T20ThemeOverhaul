@@ -74,6 +74,7 @@ import { setupArmamentoAberrante } from "./armamento-aberrante/index";
 import { setupEconomiaHabilidade } from "./economia-habilidade/index";
 import { setupInspiracao } from "./inspiracao/index";
 import { setupBolsaDePo } from "./bolsa-de-po/index";
+import { setupStaffOfPower } from "./cajado-do-poder";
 import { setupPresenteDeWynlla } from "./atlas/wynlla";
 import { setupConcentracaoCombate } from "./concentracao-combate/index";
 import { setupOrientacaoDivina } from "./orientacao-divina/index";
@@ -185,6 +186,7 @@ Hooks.once("setup", () => {
     setupEconomiaHabilidade();    // Economia de Habilidade: reduz −1 PM de um poder escolhido (mín. 1); restaura ao remover
     setupInspiracao();            // Inspiração do Bardo: dialog reformulado + auto-apply (perícia/dano/Defesa/PV temp) + Gaita/Adamante
     setupBolsaDePo();             // Bolsa de Pó: −2 PM no custo dos aprimoramentos de magias enc/ilu (não afeta o custo base)
+    setupStaffOfPower();
     setupPresenteDeWynlla();       // Atlas: desconto de aprimoramentos e marcação regional na cena
     setupConcentracaoCombate();   // Concentração de Combate: vantagem no ataque (+tiers: desvantagem/alvos/+10 Def-Refl)
     setupOrientacaoDivina();      // Orientação Divina: vantagem em teste de perícia (+tiers: escopo por atributo/grupo, alvos múltiplos)

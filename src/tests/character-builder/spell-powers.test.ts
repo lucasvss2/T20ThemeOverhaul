@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { selectedDiscounts } from "@/_shared/spell-upgrade-discounts";
 import { halfSpellCost, spellCatalyst } from "@/_shared/spell-cost-rules";
+import { staffOfPowerDiscount } from "@/cajado-do-poder";
+import { MODULE_ID } from "@/constants";
 import { bindSpellPower, eligibleSpellPowerTargets, spellSpecializationBonus, type SpellPowerTarget } from "@/spell-powers";
 
 const spells = [
@@ -77,5 +79,38 @@ describe("regras de custo de Alta Arcana e catalisadores", () => {
         expect(spellCatalyst("Saco de Sal: aumenta a CD")).toEqual({ school: "abj" });
         expect(spellCatalyst("Baga-de-Fogo: adiciona dano")).toEqual({});
         expect(spellCatalyst("Redução de PM da ficha")).toBeUndefined();
+    });
+});
+
+describe("Cajado do Poder", () => {
+    const master = { label: "Mestre em Escola", amount: 1, scope: "spell", accumulation: "highest", source: "masterOfSchool" } as const;
+    const staff = { label: "Cajado do Poder", amount: 1, scope: "spell", accumulation: "highest", source: "staffOfPower" } as const;
+
+    it("acumula o Cajado com Mestre em Escola sem reduzir a magia a menos de 1 PM", () => {
+        expect(selectedDiscounts(3, 0, [staff, master])).toEqual([master, staff]);
+        expect(selectedDiscounts(2, 0, [staff, master])).toEqual([master]);
+        expect(selectedDiscounts(1, 0, [staff, master])).toEqual([]);
+    });
+
+    it("compara a dupla com as reduções comuns e mantém as exceções de acumulação", () => {
+        const ordinary = { label: "Outra redução", amount: 3, scope: "spell", accumulation: "highest" } as const;
+        const focus = { ...ordinary, label: "Foco em Magia", amount: 1, accumulation: "cumulative" } as const;
+        const wynlla = { ...ordinary, label: "Presente de Wynlla", amount: 1, scope: "upgrades", accumulation: "withBase" } as const;
+        expect(selectedDiscounts(5, 0, [master, staff, ordinary])).toEqual([ordinary]);
+        expect(selectedDiscounts(5, 0, [staff, ordinary])).toEqual([ordinary]);
+        expect(selectedDiscounts(5, 0, [staff, master, focus])).toEqual([master, staff, focus]);
+        expect(selectedDiscounts(5, 3, [staff, master, wynlla])).toEqual([master, staff, wynlla]);
+        expect(selectedDiscounts(4, 3, [staff, master, wynlla])).toEqual([master, staff]);
+    });
+
+    it("requer uma magia arcana e um Cajado equipado, inclusive uma cópia renomeada do item", () => {
+        const item = { name: "Cajado de Teste", type: "arma", areEffectsSuppressed: false,
+            _stats: { compendiumSource: "Compendium.tormenta20.equipamentos-magicos.Item.LtG3azBFsLf4OkV1" } };
+        const spell = { type: "magia", system: { tipo: "arc" }, actor: { items: { contents: [item, { ...item }] } } };
+        expect(staffOfPowerDiscount(spell)).toBe(1);
+        expect(staffOfPowerDiscount({ ...spell, system: { tipo: "div" } })).toBe(0);
+        expect(staffOfPowerDiscount({ ...spell, system: { tipo: "uni" }, flags: { [MODULE_ID]: { spellTradition: "arc" } } })).toBe(1);
+        expect(staffOfPowerDiscount({ ...spell, flags: { [MODULE_ID]: { builderSpellClass: "ventanista" } } })).toBe(0);
+        expect(staffOfPowerDiscount({ ...spell, actor: { items: { contents: [{ ...item, areEffectsSuppressed: true }] } } })).toBe(0);
     });
 });
