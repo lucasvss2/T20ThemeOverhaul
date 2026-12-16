@@ -82,7 +82,7 @@ export async function specialOriginStep(catalog: CharacterCatalog, origin: strin
         content: `${otherWorld ? `${select("originForm", "Forma do efeito", [{ value: "habilidade", label: "Habilidade" }, { value: "tecnologia", label: "Tecnologia" }], retained?.form ?? "habilidade")}
             ${select("originAttribute", "Atributo-chave", attributes, retained?.attribute ?? "", { required: true })}
             <label><input type="checkbox" name="originMundane"${retained?.mundane ? " checked" : ""}> Efeito mundano</label>` : ""}
-            ${cardPicker("specialOrigin", label, options, { selected: retained?.picks ?? [], limit })}`,
+            ${cardPicker("specialOrigin", label, options, { selected: retained?.picks ?? [], limit }, powersByName.length > 0)}`,
         setup: root => wireCardPickers(root, { specialOrigin: restrict }),
         save(data) {
             save({ origin: key, picks: values(data, "specialOrigin"),

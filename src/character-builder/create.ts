@@ -6,7 +6,7 @@ import { T20_SKILLS } from "@/hidden-test/skills";
 import { warn } from "@/utils/logging";
 import { CharacterCatalog, CUSTOM_ORIGIN, type CatalogEntry, type ItemSource } from "./catalog";
 import { ageBand, ageSummary, ATTRIBUTE_KEYS, ATTRIBUTES, classPowerGroup, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, spellcastingAttribute, startingClassSkills, zeroAttributes, type Attribute } from "./rules";
-import { checklist, classAbilities, chooseAlmaLivreClass, chooseGrantedClassPower, chooseLevel, entryOptions, grantedClassPowerChoices, koboldTalents, learnedSpells, learnedSpellTradition, levelGrantedItems, playerClassEntries, powerCandidates, powerChoices, spellCards, value, values, type LevelChoice } from "./choices";
+import { checklist, classAbilities, chooseAlmaLivreClass, chooseGrantedClassPower, chooseLevel, entryOptions, grantedClassPowerOptions, koboldTalents, learnedSpells, learnedSpellTradition, levelGrantedItems, playerClassEntries, powerCandidates, powerChoices, spellCards, value, values, type LevelChoice } from "./choices";
 import { ABANDONED_KNIGHT_ABILITIES, acceptsPaladins, ALMA_LIVRE, ALMA_LIVRE_FLAG, CAVALEIRO_BANDIDO, classPowerGrant, KOBOLD_TALENTS_FLAG, type AlmaLivre } from "./class-power-access";
 import { attributeIncreaseItem, availableAttributeIncreases, isAttributeIncrease, type AttributeIncrease } from "./attribute-increase";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
@@ -354,7 +354,7 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
                 content: `<p>Escolha duas perícias ou uma perícia e um poder geral.</p>
                     ${cardPicker("versatile", "Benefícios de Versátil", options, {
                         selected: [...draft.versatile.map(key => `skill:${key}`), draft.versatilePower], limit: 2, groupLimits: { power: 1 },
-                    })}`,
+                    }, true)}`,
                 setup: root => wireCardPickers(root, { versatile: restriction }),
                 save(data) {
                     const selected = values(data, "versatile");
@@ -454,7 +454,7 @@ function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationS
         if (duplo) return `<p>Escolha uma habilidade de 1º nível de outra classe.</p>
             ${cardPicker("duploAbility", "Habilidade de classe", duploOptions.map(option => option.card), draft.duploAbility?.id ?? "")}`;
         if (slotsToChoose) return `${origin.assigned ? "<p>Selecione os benefícios indicados pelo mestre. Lembranças Graduais é concedido pela origem.</p>" : ""}
-            ${cardPicker("originBenefit", "Benefícios da origem", originChoices, { selected: draft.originBenefits, limit: slotsToChoose, groupLimits })}`;
+            ${cardPicker("originBenefit", "Benefícios da origem", originChoices, { selected: draft.originBenefits, limit: slotsToChoose, groupLimits }, distinctPowers.length > 0)}`;
         if (!slots) return "<p>A faixa etária tem zero benefícios de origem.</p>";
         return `${fixedText.split("\n\n").map(paragraph => `<p>${escapeHtml(paragraph)}</p>`).join("")}
             ${checklist("Substitua os treinos repetidos por perícias de classe", "originReplacement", replacementSkills, draft.originTrained, replacements)}`;
@@ -641,8 +641,8 @@ export async function openCharacterCreator(): Promise<void> {
         let grant = classPowerGrant(parent.name, className, classLevel, level);
         const context = { ...powerAccess, canCast };
         while (grant) {
-            const options = grantedClassPowerChoices(catalog, grant, level, knownPowers(), attrs, trained, context);
-            if (!options.length) {
+            const options = grantedClassPowerOptions(catalog, grant, level, knownPowers(), attrs, trained, context);
+            if (!options.some(option => !option.restriction)) {
                 if (grant.powerPrefix) return true;
                 ui.notifications.warn(`Nenhum poder elegível para ${parent.name}. Revise os pré-requisitos e tente novamente.`);
                 return false;

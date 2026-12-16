@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { CharacterCatalog, type CatalogEntry } from "@/character-builder/catalog";
-import { grantedClassPowerChoices, koboldTalents, levelGrantedItems, powerChoices } from "@/character-builder/choices";
+import { grantedClassPowerChoices, grantedClassPowerOptions, koboldTalents, levelGrantedItems, powerChoices, powerOptions } from "@/character-builder/choices";
 import { almaLivreLevel, classPowerGrant } from "@/character-builder/class-power-access";
 import { actorAttributeIncreases, availableAttributeIncreases, LEGACY_INCREASE_LEVELS_FLAG } from "@/character-builder/attribute-increase";
 import { MODULE_ID } from "@/constants";
@@ -63,6 +63,14 @@ describe("Alma Livre nas escolhas do nível", () => {
         expect(available(14)).not.toContain("Planejamento Marcial");
     });
 
+    it("expõe pré-requisitos pendentes sem liberar a escolha nem incluir poderes de classes sem acesso", () => {
+        const options = powerOptions(catalog, "Bucaneiro", 2, 8, new Set(["alma livre"]), {}, new Set(), () => true, { almaLivre: { donor: "guerreiro" } });
+        expect(options.find(({ entry }) => entry.name === "Golpe Pessoal")?.restriction).toMatch(/5º nível de guerreiro/);
+        expect(options.find(({ entry }) => entry.name === "Acuidade com Arma")).toMatchObject({ restriction: undefined });
+        expect(options.some(({ entry }) => entry.name === "Armas da Cavalaria" || entry.name === "Alma Livre")).toBe(false);
+        expect(available(8)).not.toContain("Golpe Pessoal");
+    });
+
     it("fecha o acesso após o uso e exige que Alma Livre ainda esteja na ficha", () => {
         expect(available(10, "Golpe Pessoal")).toEqual(["Acuidade com Arma", "Vitalidade"]);
         expect(available(10, undefined, new Set())).not.toContain("Golpe Pessoal");
@@ -117,6 +125,8 @@ describe("poderes de classe concedidos no ato", () => {
         const grant = classPowerGrant("Paladino do Reino", "Paladino", 5, 12)!;
         const available = grantedClassPowerChoices(catalog, grant, 12, new Set(["paladino do reino"]), {}, new Set(["nobr"]));
         expect(available.map(power => power.name)).toEqual(["Armas da Cavalaria"]);
+        const options = grantedClassPowerOptions(catalog, grant, 12, new Set(["paladino do reino"]), {}, new Set(["nobr"]));
+        expect(options.find(({ entry }) => entry.name === "Autoridade Feudal (Cavaleiro)")?.restriction).toMatch(/6º nível de cavaleiro/);
         expect(levelGrantedItems(catalog, "Paladino", 5, { classId: "paladino", path: "", attribute: "", spells: [],
             power: "Paladino do Reino", grantedClassPowers: ["Armas da Cavalaria"] })).toEqual(["Paladino do Reino", "Armas da Cavalaria"]);
     });

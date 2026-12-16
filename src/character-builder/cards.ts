@@ -7,6 +7,7 @@ export interface CardOption extends Option {
     description?: string;
     unavailable?: boolean;
     group?: string;
+    restriction?: string;
 }
 
 export function descriptionText(html: string | undefined): string {
@@ -25,7 +26,7 @@ export function entryCard(option: Option, entry: CatalogEntry | undefined): Card
     return { ...option, name: entry?.name, description: [stats, description].filter(Boolean).join("\n\n") };
 }
 
-export function cardPicker(name: string, label: string, options: CardOption[], selection: string | { selected: readonly string[]; limit: number; groupLimits?: Record<string, number> }): string {
+export function cardPicker(name: string, label: string, options: CardOption[], selection: string | { selected: readonly string[]; limit: number; groupLimits?: Record<string, number> }, filterRestricted = false): string {
     const id = `t20-build-${name}-preview`;
     const multiple = typeof selection !== "string";
     const groupLimits = multiple ? selection.groupLimits ?? {} : {};
@@ -34,7 +35,7 @@ export function cardPicker(name: string, label: string, options: CardOption[], s
         const counts = new Map<string, number>();
         for (const value of selection.selected) {
             if (selected.size >= selection.limit) break;
-            const option = options.find(option => option.value === value && !option.unavailable);
+            const option = options.find(option => option.value === value && !option.unavailable && !option.restriction);
             if (!option || selected.has(value)) continue;
             const group = option.group ?? "";
             const count = counts.get(group) ?? 0;
@@ -42,19 +43,20 @@ export function cardPicker(name: string, label: string, options: CardOption[], s
             counts.set(group, count + 1);
             selected.add(value);
         }
-    } else selected.add(selection);
-    const cards = options.map((option, index) => `<article class="builder-card" data-card-name="${escapeHtml(normalize(option.name ?? option.label))}"${option.group ? ` data-card-group="${escapeHtml(option.group)}" data-card-group-limit="${groupLimits[option.group] ?? ""}"` : ""}${option.unavailable ? " data-card-unavailable hidden" : ""}>
+    } else if (options.some(option => option.value === selection && !option.unavailable && !option.restriction)) selected.add(selection);
+    const cards = options.map((option, index) => `<article class="builder-card" data-card-name="${escapeHtml(normalize(option.name ?? option.label))}"${option.group ? ` data-card-group="${escapeHtml(option.group)}" data-card-group-limit="${groupLimits[option.group] ?? ""}"` : ""}${option.unavailable ? " data-card-unavailable hidden" : ""}${option.restriction ? " data-card-restricted" : ""}>
         <label class="builder-card-choice">
-            <input type="${multiple ? "checkbox" : "radio"}" name="${escapeHtml(name)}" value="${escapeHtml(option.value)}" aria-label="${escapeHtml(option.label)}" aria-describedby="${id}-source-${index} ${id}-description-${index}"${selected.has(option.value) ? " checked" : ""}${option.unavailable ? " disabled" : ""}>
+            <input type="${multiple ? "checkbox" : "radio"}" name="${escapeHtml(name)}" value="${escapeHtml(option.value)}" aria-label="${escapeHtml(option.label)}" aria-describedby="${id}-source-${index} ${id}-description-${index}"${selected.has(option.value) ? " checked" : ""}${option.unavailable || option.restriction ? " disabled" : ""}>
             <span class="builder-card-title" data-card-text>${escapeHtml(option.label)}</span>
             <span class="builder-card-source" id="${id}-source-${index}" data-card-text>${escapeHtml(option.source)}</span>
-            <span class="builder-card-description" id="${id}-description-${index}" data-card-text>${escapeHtml(option.description)}</span>
+            <span class="builder-card-description" id="${id}-description-${index}" data-card-text>${escapeHtml([option.restriction, option.description].filter(Boolean).join("\n\n"))}</span>
         </label>
         <button type="button" class="builder-card-more" aria-label="Ler mais sobre ${escapeHtml(option.label)}" aria-controls="${id}" aria-expanded="false" hidden>Ler mais</button>
     </article>`).join("");
     const search = `<label class="builder-search">Buscar ${escapeHtml(label.toLowerCase())}<span><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" data-card-search autocomplete="off" placeholder="Nome"></span></label>`;
     return `<section class="builder-card-picker" aria-label="${escapeHtml(label)}">
         ${multiple ? `<div class="builder-card-toolbar">${search}<output id="${id}-count" data-card-limit="${selection.limit}"></output></div>` : search}
+        ${filterRestricted ? '<label class="builder-card-filter"><input type="checkbox" data-card-hide-restricted> Ocultar poderes indisponíveis</label>' : ""}
         <div class="builder-card-grid" role="${multiple ? "group" : "radiogroup"}" aria-label="${escapeHtml(label)}"${multiple ? ` aria-describedby="${id}-count"` : ""}>${cards}</div>
         <p class="builder-muted" role="status" data-card-empty${options.length ? " hidden" : ""}>Nenhuma opção encontrada.</p>
         <div class="builder-card-preview" id="${id}" popover="manual" role="region" aria-labelledby="${id}-title">
@@ -75,6 +77,7 @@ export function wireCardPickers(root: HTMLElement, restrictions: Record<string, 
 
 function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => void {
     const search = picker.querySelector<HTMLInputElement>("[data-card-search]")!;
+    const hideRestricted = picker.querySelector<HTMLInputElement>("[data-card-hide-restricted]");
     const grid = picker.querySelector<HTMLElement>(".builder-card-grid")!;
     const empty = picker.querySelector<HTMLElement>("[data-card-empty]")!;
     const counter = picker.querySelector<HTMLOutputElement>("[data-card-limit]");
@@ -175,20 +178,25 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
 
     function filter(): void {
         dismiss();
+        syncSelection();
         const term = normalize(search.value);
         let found = false;
         for (const { element } of cards) {
-            element.hidden = element.hasAttribute("data-card-unavailable") || !element.dataset.cardName!.includes(term);
+            element.hidden = element.hasAttribute("data-card-unavailable") || !element.dataset.cardName!.includes(term)
+                || Boolean(hideRestricted?.checked && element.dataset.cardGroup !== "skill" && element.hasAttribute("data-card-restricted"));
             if (!element.hidden) found = true;
         }
         empty.hidden = found;
         grid.scrollTop = 0;
-        syncSelection();
         measure();
     }
 
     search.addEventListener("input", filter, options);
-    if (counter) grid.addEventListener("change", () => { syncSelection(); measure(); }, options);
+    hideRestricted?.addEventListener("change", filter, options);
+    if (counter) grid.addEventListener("change", () => {
+        if (hideRestricted?.checked && restriction) filter();
+        else { syncSelection(); measure(); }
+    }, options);
 
     for (const card of cards) {
         card.element.addEventListener("pointerenter", event => {
