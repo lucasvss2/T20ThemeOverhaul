@@ -12,6 +12,7 @@ import { CHARACTER_SCHOOLS_FLAG, MAGIMARCIAL_SCHOOLS_FLAG, validSchools } from "
 import { allowsMinorDevotee, isDivineClass } from "@/divindades/minor-catalog";
 import { hasClass, worshipedMinorDeity } from "@/divindades/minor-runtime";
 import { CLASS_DECISIONS_FLAG, classDecisionTraining, decisionData, type ClassDecisions } from "./class-decisions";
+import { acceptsPaladins, ALMA_LIVRE, ALMA_LIVRE_FLAG, KOBOLD_TALENTS_FLAG, readAlmaLivre } from "./class-power-access";
 import { LINHAGEM_DRACONICA_ELEMENT_FLAG, readLinhagemElement, syncLinhagem } from "@/linhagem-draconica";
 
 export const PROGRESSION_SETTING = "characterLevelRequests";
@@ -177,6 +178,16 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
         added.push({ ...source, _id: itemId(request.id, 0), system: { ...source.system, niveis: 1, inicial: false } });
     }
     if (!accessible(actor, current) || stored()[actor.id]?.id !== request.id) throw new Error("A subida precisou ser atualizada. Abra a ficha novamente.");
+    const priorAccess = readAlmaLivre(actor.flags?.[MODULE_ID]?.[ALMA_LIVRE_FLAG]);
+    const koboldTalentTiers = koboldTiers(actor);
+    if (choice.koboldTalentTier !== undefined && (!koboldTalentTiers || koboldTalentTiers.includes(choice.koboldTalentTier))) {
+        throw new Error("A escolha de Talentos do Bando mudou. Abra a subida de nível novamente.");
+    }
+    const knownAlmaLivre = (actor.items?.contents ?? []).some(item => item.type === "poder" && normalize(item.name) === ALMA_LIVRE);
+    if (choice.almaLivre && normalize(catalog.entries.get(choice.power)?.name ?? "") !== ALMA_LIVRE
+        && (!knownAlmaLivre || priorAccess && (priorAccess.donor !== choice.almaLivre.donor || priorAccess.used && priorAccess.used !== choice.almaLivre.used))) {
+        throw new Error("A escolha de Alma Livre mudou. Abra a subida de nível novamente.");
+    }
     const created = added.filter(item => !actor.items?.get(item._id));
     let advancedExisting = false;
     let increasedAttribute = false;
@@ -210,6 +221,8 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
             [`flags.${MODULE_ID}.lastCharacterAdvance`]: request.id,
             ...(Object.keys(decisions).length ? { [`flags.${MODULE_ID}.${CLASS_DECISIONS_FLAG}.${key}`]: decisions } : {}),
             ...Object.fromEntries(training.map(skill => [`system.pericias.${skill}.treinado`, true])),
+            ...(choice.almaLivre ? { [`flags.${MODULE_ID}.${ALMA_LIVRE_FLAG}`]: choice.almaLivre } : {}),
+            ...(choice.koboldTalentTier !== undefined ? { [`flags.${MODULE_ID}.${KOBOLD_TALENTS_FLAG}`]: [...koboldTalentTiers!, choice.koboldTalentTier] } : {}),
             ...(schools.length >= 3 ? { [`flags.${MODULE_ID}.${CHARACTER_SCHOOLS_FLAG}.${key}`]: schools } : {}),
             ...(schools.length === 3 && key === "magimarcialista" ? { [`flags.${MODULE_ID}.${MAGIMARCIAL_SCHOOLS_FLAG}`]: schools } : {}),
         });
@@ -230,6 +243,12 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
     refreshSheets();
     ui.notifications.info(`${actor.name} subiu para o nível ${actor.nivel}.`);
     return true;
+}
+
+function koboldTiers(actor: CharacterActor): number[] | undefined {
+    if (!actor.items?.contents.some(item => item.type === "race" && normalize(item.name) === "kobolds")) return;
+    const stored = actor.flags?.[MODULE_ID]?.[KOBOLD_TALENTS_FLAG];
+    return Array.isArray(stored) ? stored.filter((entry): entry is number => Number.isInteger(entry)) : [];
 }
 
 async function openProgression(actor: CharacterActor, request: Request, announce: boolean): Promise<void> {
@@ -264,11 +283,15 @@ async function openProgression(actor: CharacterActor, request: Request, announce
         }
         const draft = readDraft(request);
         const metadata = actor.flags?.[MODULE_ID]?.characterCreation as { age?: number | null; ageBand?: string | null } | undefined;
-        const details = actor.system?.detalhes as { raca?: string } | undefined;
+        const details = actor.system?.detalhes as { raca?: string; divindade?: string } | undefined;
         const band = metadata?.ageBand && metadata.age != null ? ageBand(metadata.age, details?.raca ?? "") : undefined;
         const known = new Set((actor.items?.contents ?? []).map(item => normalize(item.name)));
         const classNames = classItems(actor).map(item => item.name);
         const flags = actor.flags?.[MODULE_ID];
+        const deity = worshipedMinorDeity(actor);
+        const deityName = (actor.items?.contents ?? []).map(item => item.flags?.[MODULE_ID]?.divindade as { nome?: string } | undefined)
+            .find(record => record?.nome)?.nome ?? details?.divindade ?? "";
+        const traits = actor.system?.tracos as { profArmaduras?: { value?: string[] } } | undefined;
         const schools = { ...(flags?.[CHARACTER_SCHOOLS_FLAG] as Record<string, string[]> | undefined) };
         const decisions = flags?.[CLASS_DECISIONS_FLAG] as Record<string, ClassDecisions> | undefined;
         const spells = (actor.items?.contents ?? []).filter(item => item.type === "magia");
@@ -285,7 +308,10 @@ async function openProgression(actor: CharacterActor, request: Request, announce
             trained: new Set(Object.entries(actor.system?.pericias ?? {}).filter(([, skill]) => (skill as { treinado?: boolean }).treinado).map(([key]) => key)),
             title: `${actor.name} · Nível ${request.level + 1}`, close: "Fazer mais tarde", draft, lockPhysical: band?.lockPhysical,
             canCastArcane: actor.items?.contents.some(item => isWynllaSpellChoice(item, classNames)),
-            schools, decisions, onSave: choice => writeDraft(request, choice), divineCircle: worshipedMinorDeity(actor)?.status,
+            schools, decisions, onSave: choice => writeDraft(request, choice), divineCircle: deity?.status,
+            powerAccess: { almaLivre: readAlmaLivre(flags?.[ALMA_LIVRE_FLAG]), paladinDevotion: acceptsPaladins(deityName, deity),
+                deity: deityName, shieldProficiency: traits?.profArmaduras?.value?.includes("esc"), canCast: spells.length > 0 },
+            koboldTalentTiers: koboldTiers(actor),
             necromancy: { total: necromancy.length, necromancy: necromancy.filter(item => item.system.escola === "nec").length },
             classAllowed: name => viableClass(actor, name),
         });

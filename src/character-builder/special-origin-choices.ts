@@ -1,7 +1,8 @@
 import type { CatalogEntry, CharacterCatalog } from "./catalog";
 import { cardPicker, entryCard, wireCardPickers } from "./cards";
 import { benefitRestriction, type BenefitContext } from "./benefit-restrictions";
-import { entryOptions, powerCandidates, spellCards, value, values } from "./choices";
+import { entryOptions, grantedClassPowerChoices, powerCandidates, spellCards, value, values } from "./choices";
+import { classPowerGrant, type PowerAccess } from "./class-power-access";
 import { select, step } from "./dialog";
 import { ATTRIBUTE_KEYS, ATTRIBUTES, normalize, type Attribute } from "./rules";
 import { originTrades } from "./origin-rules";
@@ -38,7 +39,7 @@ export function fixedOriginGrants(catalog: CharacterCatalog, origin: string): st
 }
 
 export async function specialOriginStep(catalog: CharacterCatalog, origin: string, context: BenefitContext, previous: SpecialOriginChoice | undefined,
-    back: boolean, save: (choice: SpecialOriginChoice | undefined) => void) {
+    back: boolean, save: (choice: SpecialOriginChoice | undefined) => void, powerAccess: PowerAccess = {}) {
     const key = normalize(origin);
     const contextPower = (filter: (entry: CatalogEntry) => boolean) => powerCandidates(catalog, context.className, filter);
     const otherWorld = key === "de outro mundo";
@@ -68,7 +69,13 @@ export async function specialOriginStep(catalog: CharacterCatalog, origin: strin
     const limit = formulas ? 2 : 1;
     const label = spy ? "Perícia que pode usar Carisma" : tattoo ? "Benefício da tatuagem"
         : formulas ? "Fórmulas de poção" : initialSpell ? "Magia de 1º círculo" : "Poder da origem";
-    const restrict = benefitRestriction(powersByName, context);
+    const ordinaryRestrictions = benefitRestriction(powersByName, context);
+    const classGrant = key === "futura lenda" ? classPowerGrant(key, context.className, context.classLevel ?? 1, context.level ?? 1) : undefined;
+    const eligible = classGrant ? new Set(grantedClassPowerChoices(catalog, classGrant, context.level ?? 1,
+        new Set(context.known), context.attrs, new Set(context.trained), { ...powerAccess, canCast: context.canCast }).map(entry => entry.uuid)) : undefined;
+    const restrict = (id: string, selected: ReadonlySet<string>) => eligible
+        ? eligible.has(id) ? undefined : "Os pré-requisitos deste poder ainda não foram cumpridos."
+        : ordinaryRestrictions(id, selected);
     const attributes = ATTRIBUTE_KEYS.map(key => ({ value: key, label: ATTRIBUTES[key] }));
     return step({
         title: `Criar personagem · ${origin}`, back,

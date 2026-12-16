@@ -213,6 +213,7 @@ export function levelPowerGroups(name: string, level: number, path = ""): string
     if (key !== "vassalo") return;
     if (level === 7) return ["cavaleiro", "guerreiro"];
     if (level === 9) return path.includes("governante") ? ["nobre"] : ["guerreiro"];
+    if (level === 12) return ["cavaleiro", "geral"];
     return [2, 4, 6, 14, 16, 18].includes(level) ? ["cavaleiro"] : [];
 }
 
