@@ -1,7 +1,7 @@
 import { MODULE_ID } from "@/constants";
 import { normalizeCondName as norm } from "@/spell-resistance/index";
 import { isActiveGM } from "@/_shared/gm";
-import { spellManaAdjustment } from "@/_shared/spell-upgrade-discounts";
+import { applyBravadoManaReduction, bravadoManaSaving } from "@/_shared/spell-upgrade-discounts";
 import { TEMP_SPELL_FLAG } from "@/pocoes-pergaminhos";
 import { warn } from "@/utils/logging";
 import { chargeUse, normalizeCharges, type Charge, type Charges } from "./charges";
@@ -195,7 +195,7 @@ function plan(item: Item, use: UseContext, config?: Configuration) {
     use.aggress = aggress;
     use.gain = level && arcane ? "arcane" : level && aggress ? "martial" : undefined;
     const desired = config?.t20SpendCharge && level >= 2 && !config.brew
-        ? arcane && !config.truque && Number(item.system.ativacao?.custo) + spellManaAdjustment(item) > 1 ? "martial"
+        ? arcane && !config.truque && bravadoManaSaving(item) > 0 ? "martial"
             : !arcane && isAttack(item) && item.system.rolls?.some(roll => roll.type === "dano" && roll.parts[0]?.[0]) ? "arcane" : undefined
         : undefined;
     const outcome = chargeUse(currentCharges(actor), maxCharges(actor), { gain: use.gain, spend: desired });
@@ -263,14 +263,14 @@ export function patchRolls(proto: ItemPrototype, dialog: DialogClass): void {
         const actor = context?.source.actor;
         if (!config || !context || !actor) return config;
         if (!context.sawDialog && config.t20SpendCharge === undefined && !config.t20OtherSpellSource && !config.brew && !config.truque && classSpell(context.source) && classLevel(actor) >= 2
-            && currentCharges(actor).martial && Number(item.system.ativacao?.custo) + spellManaAdjustment(item) > 1) {
+            && currentCharges(actor).martial && bravadoManaSaving(item) > 0) {
             config.t20SpendCharge = await confirm("Bravado Magimarcial", "Gastar 1 carga marcial para reduzir o custo da magia em 1 PM?", "Gastar uma carga", "Conjurar sem gastar");
         }
         plan(item, context, config);
-        const activation = item.system.ativacao;
-        if (context.spend === "martial" && activation) {
-            activation.custo = Number(activation.custo) - 1;
-            config.onUseEffects?.push({ description: "Bravado Magimarcial — carga marcial", cost: -1, qty: 1 });
+        if (context.spend === "martial") {
+            const savings = applyBravadoManaReduction(item);
+            if (savings > 0) (config.onUseEffects ??= []).push({ description: "Bravado Magimarcial — carga marcial", cost: -savings, qty: 1 });
+            else context.spend = undefined;
         }
         return config;
     };

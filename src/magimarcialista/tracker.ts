@@ -1,4 +1,5 @@
 import { MODULE_ID } from "@/constants";
+import { updateSpellCostPreview } from "@/_shared/spell-upgrade-discounts";
 import { normalizeCondName as norm } from "@/spell-resistance/index";
 import { warn } from "@/utils/logging";
 import { MAGIMARCIAL_SCHOOLS_FLAG, SCHOOLS, validSchools } from "@/character-builder/spell-schools";
@@ -210,7 +211,11 @@ export function addChargeControls(item: Item, root: HTMLElement, extraAttack?: b
         const otherSource = checkbox(form, "t20OtherSpellSource", "Conjurar por outra fonte");
         if (level >= 2 && charges.martial && Number(item.system.ativacao?.custo) > 0) {
             const spend = checkbox(form, "t20SpendCharge", `Bravado: gastar 1 carga marcial para reduzir o custo em 1 PM (${charges.martial} disponíveis)`);
-            otherSource.addEventListener("change", () => { spend.disabled = otherSource.checked; if (spend.disabled) spend.checked = false; });
+            spend.dataset.bravadoMarcial = "";
+            const refresh = () => updateSpellCostPreview(item, form);
+            otherSource.addEventListener("change", refresh);
+            spend.addEventListener("change", refresh);
+            refresh();
         }
     }
     if (isAttack(item) && !spell) {

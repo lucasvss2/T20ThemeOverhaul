@@ -29,7 +29,7 @@ type DiscountSource = "masterOfSchool" | "staffOfPower";
 interface Allowance { label: string; amount: number; scope: DiscountScope; accumulation: Accumulation; source?: DiscountSource; native?: UseCost }
 interface UseCost { description?: unknown; cost?: unknown }
 type NativeAllowance = Allowance & { native: UseCost };
-interface CastDiscount { allowances: Allowance[]; quick: boolean; spellId?: string; nativeCredits?: Map<string, number> }
+interface CastDiscount { allowances: Allowance[]; quick: boolean; spellId?: string; nativeCredits?: Map<string, number>; bravado?: boolean }
 const discounts = new Map<string, { evaluate: Discount; scope: DiscountScope; accumulation: Accumulation; source?: DiscountSource }>();
 const preparingCast = new WeakMap<UpgradeSpell, CastDiscount>();
 const castClones = new WeakMap<UpgradeSpell, CastDiscount>();
@@ -165,6 +165,26 @@ function altaArcanaApplies(item: UpgradeSpell): boolean {
     return isArcaneSpell(item, items.filter(entry => entry.type === "classe").map(entry => entry.name ?? ""));
 }
 
+const bravadoCost = (cost: number) => cost > 1 ? Math.max(1, cost - 1) : cost;
+
+export function bravadoManaSaving(item: UpgradeSpell, cost?: number): number {
+    const activation = numericCost(item.system?.ativacao?.custo);
+    const before = cost ?? (activation > 0 ? activation + spellManaAdjustment(item) : 0);
+    const after = bravadoCost(before);
+    return altaArcanaApplies(item) ? halfSpellCost(before) - halfSpellCost(after) : before - after;
+}
+
+export function applyBravadoManaReduction(item: UpgradeSpell): number {
+    const activation = item.system?.ativacao;
+    const saved = bravadoManaSaving(item);
+    if (!activation || saved <= 0) return 0;
+    const before = numericCost(activation.custo) + spellManaAdjustment(item);
+    activation.custo = bravadoCost(before) - spellManaAdjustment(item);
+    const cast = castClones.get(item);
+    if (cast) cast.bravado = true;
+    return saved;
+}
+
 function availableCatalyst(name: string, item: UpgradeSpell): boolean {
     const school = spellCatalyst(name)?.school;
     return !school || school === item.system?.escola;
@@ -219,17 +239,17 @@ function dialogForm(app: UseDialog) {
     return root?.querySelector("form");
 }
 
-function displayDiscount(app: UseDialog): void {
-    const form = dialogForm(app);
-    const total = form?.querySelector<HTMLInputElement>(".total-cost .cost");
-    if (!form || !total || app.item.type !== "magia") return;
-    const managedEffects = syncCatalystChoices(form, app.item);
-    const half = altaArcanaApplies(app.item);
+function displayDiscount(item: UpgradeSpell, form: HTMLFormElement): void {
+    const total = form.querySelector<HTMLInputElement>(".total-cost .cost");
+    if (!total || item.type !== "magia") return;
+    const managedEffects = syncCatalystChoices(form, item);
+    const half = altaArcanaApplies(item);
     const { costs, cantrip } = selectedUpgrades(form);
     const native = nativeDiscounts(costs);
-    const allowances = [...native, ...actorReduction(app.item), ...available(app.item)];
+    const allowances = [...native, ...actorReduction(item), ...available(item)];
+    const bravado = form.querySelector<HTMLInputElement>("[data-bravado-marcial]");
     let note = displayNotes.get(form);
-    if (!allowances.length && !half && !managedEffects) {
+    if (!allowances.length && !half && !managedEffects && !bravado) {
         if (note) note.hidden = true;
         return;
     }
@@ -241,31 +261,39 @@ function displayDiscount(app: UseDialog): void {
         displayNotes.set(form, note);
     }
     const cost = upgradeCost(costs);
-    const before = cantrip ? 0 : positiveCost(app.item.system?.ativacao?.custo) + cost;
+    const before = cantrip ? 0 : positiveCost(item.system?.ativacao?.custo) + cost;
     const selected = selectedDiscounts(before, cost, allowances);
     const reduction = sumDiscounts(selected);
-    const after = before ? before - reduction + Math.max(0, spellManaAdjustment(app.item)) : 0;
-    const final = half ? halfSpellCost(after) : after;
+    const after = before ? before - reduction + Math.max(0, spellManaAdjustment(item)) : 0;
+    if (bravado) {
+        const otherSource = form.querySelector<HTMLInputElement>('[name="t20OtherSpellSource"]');
+        bravado.disabled = !!otherSource?.checked || !bravadoManaSaving(item, after);
+        if (bravado.disabled) bravado.checked = false;
+    }
+    const withBravado = bravado?.checked ? bravadoCost(after) : after;
+    const final = half ? halfSpellCost(withBravado) : withBravado;
     total.value = String(final);
     const labels = selected.map(allowance => {
         const amount = allowance.scope === "upgradeMana" ? `${allowance.amount} PM em aprimoramentos` : `−${allowance.amount} PM`;
         const label = spellCatalyst(allowance.label) ? allowance.label.split(":", 1)[0].trim() : allowance.label;
         return label ? `${label} · ${amount}` : amount;
     });
-    if (half && final < after) labels.push(`Alta Arcana · −${after - final} PM`);
+    if (withBravado < after) labels.push("Bravado Magimarcial · −1 PM");
+    if (half && final < withBravado) labels.push(`Alta Arcana · −${withBravado - final} PM`);
     note.hidden = !labels.length;
     note.textContent = labels.join(" · ");
 }
 
-function updateDiscountPreview(app: UseDialog): void {
-    try { displayDiscount(app); } catch (error) { warn("Exibição de desconto de aprimoramentos", error); }
+export function updateSpellCostPreview(item: UpgradeSpell, form: HTMLFormElement | null | undefined): void {
+    if (!form) return;
+    try { displayDiscount(item, form); } catch (error) { warn("Exibição de desconto de aprimoramentos", error); }
 }
 
 interface ItemPrototype {
     roll(this: UpgradeSpell, options?: { configureDialog?: boolean }, ...args: unknown[]): unknown;
     clone(this: UpgradeSpell, ...args: unknown[]): UpgradeSpell;
     prepareFinalAttributes(this: UpgradeSpell, ...args: unknown[]): unknown;
-    displayCard?(this: UpgradeSpell, args?: { options?: { onUseEffects?: UseCost[]; halfCost?: boolean; truque?: boolean } }): unknown;
+    displayCard?(this: UpgradeSpell, args?: { options?: { onUseEffects?: UseCost[]; halfCost?: boolean; truque?: boolean; hasManaCost?: boolean } }): unknown;
     _getUsageUpdates?(this: UpgradeSpell, args: { consumeMana?: number | boolean }): { manaUpdate: { value?: number } } | false;
 }
 
@@ -330,9 +358,15 @@ function patchCasting(): void {
         return prepareFinalAttributes.apply(this, args);
     };
     if (_getUsageUpdates) proto._getUsageUpdates = function (args) {
-        if (!args.consumeMana || !castClones.has(this) || !altaArcanaApplies(this)) return _getUsageUpdates.call(this, args);
+        const cast = castClones.get(this);
+        if (!args.consumeMana || !cast) return _getUsageUpdates.call(this, args);
+        const half = altaArcanaApplies(this);
+        if (!half && !cast.bravado) return _getUsageUpdates.call(this, args);
         const modifier = spellManaAdjustment(this);
-        const cost = halfSpellCost(Number(args.consumeMana) + modifier);
+        // Com Bravado, o custo interno pode ser zero. O piso vale após somar a sobretaxa.
+        const activation = cast.bravado ? numericCost(this.system?.ativacao?.custo) : Number(args.consumeMana);
+        const before = Math.max(1, activation + modifier);
+        const cost = half ? halfSpellCost(before) : before;
         const adjusted = cost - modifier;
         // O método nativo soma o modificador da ficha. Para zero, seu teste de verdade pularia a cobrança.
         if (adjusted) return _getUsageUpdates.call(this, { ...args, consumeMana: adjusted });
@@ -349,15 +383,17 @@ function patchCasting(): void {
         return usage;
     };
     if (displayCard) proto.displayCard = function (args) {
-        const credits = castClones.get(this)?.nativeCredits;
+        const cast = castClones.get(this);
+        const credits = cast?.nativeCredits;
         for (const cost of args?.options?.onUseEffects ?? []) {
             const applied = credits?.get(String(cost.description ?? ""));
             if (applied !== undefined && numericCost(cost.cost) < 0) cost.cost = applied;
         }
-        if (args?.options && !args.options.truque && castClones.has(this) && altaArcanaApplies(this)) {
+        if (args?.options && !args.options.truque && cast) {
             const cost = numericCost(this.system?.ativacao?.custo) + spellManaAdjustment(this);
-            // O cartão nativo já divide o custo, mas precisa preservar o piso de 1 PM.
-            args.options.halfCost = cost > 1;
+            // O cartão soma a sobretaxa ao custo interno. Com Bravado ela pode ser o único PM cobrado.
+            if (cast.bravado && !this.system?.ativacao?.custo && cost >= 1) args.options.hasManaCost = false;
+            if (altaArcanaApplies(this)) args.options.halfCost = cost > 1;
         }
         return displayCard.call(this, args);
     };
@@ -385,12 +421,12 @@ function install(): void {
             const input = event.target;
             if (input instanceof HTMLInputElement && spellCatalyst(upgradeName(input))) syncCatalystChoices(form, this.item, input);
         }, { capture: true });
-        updateDiscountPreview(this);
+        updateSpellCostPreview(this.item, form);
     };
     const inputChange = dlg.prototype._onInputChange;
     if (typeof inputChange === "function") dlg.prototype._onInputChange = function (html) {
         const result = inputChange.call(this, html);
-        updateDiscountPreview(this);
+        updateSpellCostPreview(this.item, dialogForm(this));
         return result;
     };
     patchCasting();

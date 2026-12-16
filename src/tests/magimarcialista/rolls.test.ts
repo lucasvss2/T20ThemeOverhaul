@@ -149,5 +149,20 @@ describe("Poderes na ficha e no uso nativo", () => {
         create.mockResolvedValueOnce({ t20NotAggress: true });
         await native.roll.call(weapon, {});
         expect(currentCharges(actor)).toEqual({ martial: 1, arcane: 2 });
+
+        spell.system.ativacao!.custo = 1;
+        create.mockResolvedValueOnce({ t20SpendCharge: true });
+        expect(await native.roll.call(spell, {})).toEqual({ activation: 1 });
+        expect(currentCharges(actor).martial).toBe(1);
+
+        Object.assign(actor.system, { modificadores: { custoPM: 1 } });
+        create.mockResolvedValueOnce({ t20SpendCharge: true, truque: true });
+        expect(await native.roll.call(spell, {})).toEqual({ activation: 1 });
+        expect(currentCharges(actor).martial).toBe(1);
+
+        create.mockResolvedValueOnce({ t20SpendCharge: true });
+        expect(await native.roll.call(spell, {})).toEqual({ activation: 0 });
+        expect(currentCharges(actor).martial).toBe(0);
+        expect(spell.system.ativacao?.custo).toBe(1);
     });
 });
