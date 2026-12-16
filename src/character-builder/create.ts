@@ -79,7 +79,7 @@ export async function embedCharacterItems(actor: CharacterActor, items: ItemSour
             transferred.add(String(effect._id));
         }
     }
-    await actor.createEmbeddedDocuments("Item", items.map(item => ({ ...item })), { keepId: true, keepEmbeddedIds: true, ...options });
+    await actor.createEmbeddedDocuments("Item", items.map(item => ({ ...item })), { keepId: true, keepEmbeddedIds: true, t20CharacterBuilder: true, ...options });
     const ready = () => [...transferred].every(id => actor.effects?.contents.some(effect => effect.id === id));
     if (ready()) return;
     // The v13 legacy transfer writes Actor effects just after embedded Item creation.
@@ -108,6 +108,7 @@ interface Draft {
     extraSkills: string[];
     versatile: string[];
     versatilePower: string;
+    almaLivreDonor: string;
     originBenefits: string[];
     originPowers: string[];
     originTrained: string[];
@@ -131,7 +132,7 @@ interface Draft {
 
 const initialDraft = (method: AttributeMethod): Draft => ({
     race: "", initial: "", initialDecisions: EMPTY_CLASS_DECISIONS(), origin: "", deity: "", base: 1, name: "", age: "", traits: zeroAttributes(), attributeSelection: initialAttributeSelection(method), racial: [],
-    alternatives: [], classSkills: [], extraSkills: [], versatile: [], versatilePower: "", originBenefits: [], originPowers: [], originTrained: [], cosmopolitanPower: "", aspiranteAttribute: "", nativeWynlla: false, adultChoice: false, ageComplications: [], adultPower: "",
+    alternatives: [], classSkills: [], extraSkills: [], versatile: [], versatilePower: "", almaLivreDonor: "", originBenefits: [], originPowers: [], originTrained: [], cosmopolitanPower: "", aspiranteAttribute: "", nativeWynlla: false, adultChoice: false, ageComplications: [], adultPower: "",
     complication: "", complicationPower: "", granted: [], equipment: emptyEquipment(), image: "", token: "",
 });
 
@@ -197,6 +198,17 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
     const general = () => powerChoices(catalog, klass().name, 1, 1, new Set(), stats(), new Set(guaranteedTrained()),
         entry => entry.category === "geral" && (!isWynllaPower(entry) || canCastArcaneClass(klass().name) && Boolean(spellAllowance(klass().name, 1)?.count)));
     const names = (ids: string[]) => ids.map(id => catalog.entries.get(id)?.name).filter(Boolean).join(", ");
+    const racialPowers = () => raceGrants(race());
+    const versatilePowers = () => [...racialPowers(), draft.versatilePower];
+    const originPowers = () => [...versatilePowers(), ...draft.originPowers, draft.adultPower, draft.complicationPower];
+    const specialOriginPowers = () => [...originPowers(), ...(draft.specialOrigin?.picks ?? [])];
+    const hasAlmaLivre = (picks: string[]) => picks.some(id => normalize(catalog.entries.get(id)?.name ?? "") === ALMA_LIVRE);
+    const almaLivreStep = (picks: () => string[], earlier: () => string[] = () => []): Step => ({
+        show: async back => {
+            if (hasAlmaLivre(earlier()) || !hasAlmaLivre(picks())) return "skip";
+            return chooseAlmaLivreClass(catalog, "Criar personagem", donor => { draft.almaLivreDonor = donor; }, draft.almaLivreDonor, back);
+        },
+    });
     const catalogCards = (entries: CatalogEntry[]) => entries.map(entry => {
         const card = entryCard({ value: entry.uuid, label: entry.name, source: entry.source }, entry);
         if (entry.type !== "race" || card.description) return card;
@@ -222,6 +234,7 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
 
     return [
         { show: async back => choose("race", "Raça", catalogCards(await raceOptions), back) },
+        almaLivreStep(racialPowers),
         { show: back => choose("initial", "Classe inicial", catalogCards(playerClassEntries(catalog)), back) },
         ...classDecisionSteps({ catalog, className: () => klass()?.name ?? "", level: () => 1, choices: () => draft.initialDecisions, title: "Criar personagem" }),
         { show: back => choose("origin", "Origem", [...catalog.origins].sort(([, a], [, b]) => a.name.localeCompare(b.name, "pt-BR")).map(([id, entry]) => {
@@ -352,7 +365,9 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
                 },
             });
         } },
+        almaLivreStep(versatilePowers, racialPowers),
         { show: back => originStep(catalog, draft, settings, benefitContext(guaranteedTrained()), generalCandidates(), general(), classPlan().choices, band(), back) },
+        almaLivreStep(originPowers, versatilePowers),
         { show: back => duploSpellStep(catalog, draft, klass().name, back) },
         { show: back => {
             const devotion = catalog.deities.get(draft.deity);
@@ -360,6 +375,7 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
                 benefitContext([...guaranteedTrained(), ...draft.originTrained]), draft.specialOrigin, back, choice => { draft.specialOrigin = choice; },
                 { paladinDevotion: acceptsPaladins(devotion?.name ?? "", devotion?.minor), deity: devotion?.name ?? "" });
         } },
+        almaLivreStep(specialOriginPowers, originPowers),
         { show: back => {
             const trained = [...guaranteedTrained(), ...draft.originTrained];
             if (!trained.includes("ofic")) { delete draft.trade; return Promise.resolve("skip" as const); }
@@ -375,6 +391,7 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
             });
         } },
         { show: back => deityStep(catalog, draft, klass(), back) },
+        almaLivreStep(() => draft.granted, specialOriginPowers),
         { show: back => {
             const { slots, defaults } = equipmentKit();
             return startingEquipmentStep(slots, defaults, draft.equipment, back);
@@ -595,7 +612,7 @@ export async function openCharacterCreator(): Promise<void> {
             if (entry?.category === "ability" && ABANDONED_KNIGHT_ABILITIES.includes(normalize(entry.name))) ids.delete(id);
         }
     };
-    let almaLivre: AlmaLivre | undefined;
+    let almaLivre: AlmaLivre | undefined = knownPowers().has(ALMA_LIVRE) && draft.almaLivreDonor ? { donor: draft.almaLivreDonor } : undefined;
     const koboldTalentTiers = normalize(race.name) === "kobolds" ? [] as number[] : undefined;
     if (koboldTalentTiers) {
         const entries = koboldTalents(catalog, knownPowers());
@@ -615,10 +632,6 @@ export async function openCharacterCreator(): Promise<void> {
             if (action !== "next") return;
             for (const id of picked) ids.add(id);
         }
-    }
-    if (knownPowers().has(ALMA_LIVRE)) {
-        const action = await chooseAlmaLivreClass(catalog, "Criar personagem", donor => { almaLivre = { donor }; });
-        if (action !== "next") return;
     }
     const resolvePowerGrant = async (entry: CatalogEntry, className: string, classLevel: number, level: number, canCast: boolean) => {
         let parent = entry;

@@ -11,6 +11,7 @@ import { startingFunds } from "./equipment-market";
 import { registerStartingMoneyRoll, resetPlayerStartingMoney } from "./equipment-roll";
 import { setupMinorDevotion } from "@/divindades/minor-runtime";
 import { setupClassComplicationPowers } from "./complications";
+import { setupAlmaLivreSelection } from "./alma-livre";
 
 function report(error: unknown): void {
     warn("Criador de personagens", error);
@@ -73,6 +74,7 @@ export function setupCharacterBuilder(): void {
         onClick: () => notifyLevelUp().catch(report),
     });
     setupProgression();
+    setupAlmaLivreSelection();
     setupMinorDevotion();
     setupClassComplicationPowers();
 }
