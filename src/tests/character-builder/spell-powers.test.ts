@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { selectedDiscounts } from "@/_shared/spell-upgrade-discounts";
-import { halfSpellCost, spellCatalyst, spellCostEffectApplies } from "@/_shared/spell-cost-rules";
+import { halfSpellCost, spellCatalyst, spellCostEffectApplies, spellUpgradeFunding } from "@/_shared/spell-cost-rules";
 import { staffOfPowerDiscount } from "@/cajado-do-poder";
 import { MODULE_ID } from "@/constants";
 import { bindSpellPower, eligibleSpellPowerTargets, ownedSpellPowerTargets, spellSpecializationBonus, type SpellPowerTarget } from "@/spell-powers";
@@ -124,6 +124,21 @@ describe("vínculos de Foco e Especialização em Magia", () => {
         expect(selectedDiscounts(4, 3, [master, wynlla])).toEqual([master, wynlla]);
         expect(selectedDiscounts(2, 1, [master, wynlla]).reduce((total, entry) => total + entry.amount, 0)).toBe(1);
         expect(selectedDiscounts(1, 0, [master, wynlla])).toEqual([]);
+    });
+
+    it("soma reservas diferentes, evita duplicá-las e mantém a exceção de Magia Instintiva", () => {
+        const master = { label: "Mestre em Escola", amount: 1, scope: "spell", accumulation: "highest" } as const;
+        const bolsa = { label: "Bolsa de Pó", amount: 2, scope: "upgradeMana", accumulation: "cumulative" } as const;
+        const oracle = { ...bolsa, label: "Oráculo da Natureza" };
+        const instinct = { ...bolsa, label: "Magia Instintiva", amount: 1, exclusiveFunding: true };
+
+        expect(selectedDiscounts(9, 4, [master, bolsa, oracle, oracle, instinct])).toEqual([bolsa, oracle, master]);
+        expect(selectedDiscounts(9, 4, [master, instinct])).toEqual([instinct, master]);
+        expect(selectedDiscounts(9, 0, [master, bolsa, oracle, instinct])).toEqual([master]);
+        expect(spellUpgradeFunding("Familiar de Luz: você recebe +1 PM para gastar em aprimoramentos.")).toBe("stackable");
+        expect(spellUpgradeFunding("Oráculo da Natureza")).toBe("stackable");
+        expect(spellUpgradeFunding("Magia Instintiva: +1 PM para gastar em aprimoramentos.")).toBe("exclusive");
+        expect(spellUpgradeFunding("Mestre em Escola: diminui o custo da magia em 1 PM")).toBeUndefined();
     });
 });
 

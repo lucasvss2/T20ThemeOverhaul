@@ -42,3 +42,14 @@ export function spellCatalyst(name: string) {
 export function halfSpellCost(cost: number): number {
     return cost > 0 ? Math.max(1, Math.floor(cost / 2)) : 0;
 }
+
+export function spellUpgradeFunding(name: string): "exclusive" | "stackable" | undefined {
+    const label = normalize(name);
+    // Heróis de Arton, p. 12: Magia Instintiva disputa somente com outras reservas de PM.
+    if (/^magia instintiva(?:$|:)/.test(label)) return "exclusive";
+    if (/^oraculo da natureza(?:$|:)/.test(label) || /\bpm para (?:gastar|usar) em (?:seus )?aprimoramentos\b/.test(label)) return "stackable";
+}
+
+export function isBolsaMarker(name: string): boolean {
+    return /^bolsa de po(?:$|:)/.test(normalize(name));
+}

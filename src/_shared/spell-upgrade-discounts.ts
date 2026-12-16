@@ -5,12 +5,13 @@ import { isArcaneSpell, type WynllaActor } from "@/atlas/wynlla-rules";
 import { LINHAGEM_DRACONICA_ELEMENT_FLAG } from "@/linhagem-draconica/format";
 import { replacedLineageEffect } from "@/spell-powers/lineage-rules";
 import { legacySpellEffectKind, type LegacySpellPowerEffect } from "./legacy-spell-powers";
-import { halfSpellCost, spellCatalyst, spellCostEffectApplies, type SpellDamageRoll } from "./spell-cost-rules";
+import { halfSpellCost, isBolsaMarker, spellCatalyst, spellCostEffectApplies, spellUpgradeFunding, type SpellDamageRoll } from "./spell-cost-rules";
 
 interface UpgradeEffect extends LegacySpellPowerEffect {
     id?: string;
     name?: string;
     disabled?: boolean;
+    isSuppressed?: boolean;
     changes?: readonly { key: string; value: unknown }[];
     getFlag(scope: string, key: string): unknown;
 }
@@ -31,10 +32,11 @@ type Discount = (item: UpgradeSpell) => number;
 type DiscountScope = "upgrades" | "spell" | "upgradeMana";
 type Accumulation = "highest" | "cumulative" | "withBase";
 type DiscountSource = "masterOfSchool" | "staffOfPower";
-interface Allowance { label: string; amount: number; scope: DiscountScope; accumulation: Accumulation; source?: DiscountSource; native?: UseCost }
-interface UseCost { description?: unknown; cost?: unknown }
-type NativeAllowance = Allowance & { native: UseCost };
-interface CastDiscount { allowances: Allowance[]; quick: boolean; spellId?: string; nativeCredits?: Map<string, number>; bravado?: boolean }
+interface Allowance { label: string; amount: number; scope: DiscountScope; accumulation: Accumulation; source?: DiscountSource; native?: SelectedEffect; exclusiveFunding?: boolean }
+interface UseCost { description?: unknown; cost?: unknown; qty?: number }
+interface SelectedEffect { effect: UpgradeEffect; cost: number; upgrade: boolean; cantrip: boolean }
+interface CostPlan { cost: number; discounts: Allowance[]; half: boolean; cantrip: boolean }
+interface CastDiscount { allowances: Allowance[]; quick: boolean; base: number; spellId?: string; plan?: CostPlan; credits?: Map<string, number> }
 const discounts = new Map<string, { evaluate: Discount; scope: DiscountScope; accumulation: Accumulation; source?: DiscountSource }>();
 const preparingCast = new WeakMap<UpgradeSpell, CastDiscount>();
 const castClones = new WeakMap<UpgradeSpell, CastDiscount>();
@@ -78,7 +80,17 @@ function cappedDiscounts(allowances: readonly Allowance[], remaining: number): A
 export function selectedDiscounts(total: number, upgradeCost: number, allowances: readonly Allowance[]): Allowance[] {
     let remaining = Math.max(0, total - 1);
     let remainingUpgrades = upgradeCost;
-    const funding = allowances.filter(allowance => allowance.scope === "upgradeMana").flatMap(allowance => {
+    const pools = new Map<string, Allowance>();
+    for (const allowance of allowances) {
+        if (allowance.scope !== "upgradeMana") continue;
+        const source = normalize(allowance.label.split(":", 1)[0]);
+        if (allowance.amount > (pools.get(source)?.amount ?? 0)) pools.set(source, allowance);
+    }
+    const stackable = [...pools.values()].filter(allowance => !allowance.exclusiveFunding);
+    const strongestExclusive = [...pools.values()].reduce<Allowance | undefined>((best, pool) =>
+        pool.exclusiveFunding && pool.amount > (best?.amount ?? 0) ? pool : best, undefined);
+    const availableFunding = strongestExclusive && strongestExclusive.amount > sumDiscounts(stackable) ? [strongestExclusive] : stackable;
+    const funding = availableFunding.flatMap(allowance => {
         const amount = Math.min(allowance.amount, remainingUpgrades, remaining);
         remaining -= amount;
         remainingUpgrades -= amount;
@@ -117,20 +129,20 @@ export function selectedDiscounts(total: number, upgradeCost: number, allowances
 
 const sumDiscounts = (allowances: readonly Allowance[]) => allowances.reduce((sum, allowance) => sum + allowance.amount, 0);
 
-function nativeDiscounts(costs: readonly UseCost[]): NativeAllowance[] {
-    return costs.flatMap((native): NativeAllowance[] => {
-        const amount = -numericCost(native.cost);
+function nativeDiscounts(effects: readonly SelectedEffect[]): Allowance[] {
+    return effects.flatMap((native): Allowance[] => {
+        const amount = -native.cost;
         if (amount <= 0) return [];
-        const label = String(native.description ?? "");
+        const label = native.effect.name ?? "";
         const name = normalize(label);
+        const funding = spellUpgradeFunding(label);
+        if (funding) {
+            return [{ label, amount, scope: "upgradeMana", accumulation: "cumulative", native, exclusiveFunding: funding === "exclusive" }];
+        }
         const cumulative = spellCatalyst(label)?.discount || /^(foco em magia|bravado magimarcial|adepto mestre)\b|cumulativ[oa] com outras reducoes/.test(name);
         const accumulation = cumulative ? "cumulative" : "highest";
         return [{ label, amount, scope: "spell", accumulation, native }];
     });
-}
-
-function upgradeCost(costs: readonly UseCost[]): number {
-    return costs.reduce((sum, cost) => sum + positiveCost(cost.cost), 0);
 }
 
 export function spellManaAdjustment(item: Pick<UpgradeSpell, "actor">): number {
@@ -143,21 +155,31 @@ function actorReduction(item: UpgradeSpell): Allowance[] {
     return amount > 0 ? [{ label: "Redução de PM da ficha", amount, scope: "spell", accumulation: "highest" }] : [];
 }
 
-function applyDiscount(item: UpgradeSpell, costs: UseCost[]): void {
+function planCost(item: UpgradeSpell, base: number, effects: readonly SelectedEffect[]): CostPlan {
+    const cantrip = effects.some(entry => entry.cantrip);
+    const half = altaArcanaApplies(item) || effects.some(entry => entry.effect.changes?.some(change => change.key === "custo" && change.value === "/2"));
+    const total = positiveCost(base) + effects.reduce((sum, entry) => sum + positiveCost(entry.cost), 0);
+    if (cantrip || !total) return { cost: 0, discounts: [], half, cantrip };
+    const upgrades = effects.reduce((sum, entry) => sum + (entry.upgrade ? positiveCost(entry.cost) : 0), 0);
+    const discounts = selectedDiscounts(total, upgrades, [...nativeDiscounts(effects), ...actorReduction(item), ...available(item)]);
+    const cost = total - sumDiscounts(discounts) + positiveCost(spellManaAdjustment(item));
+    return { cost, discounts, half, cantrip };
+}
+
+function applyCost(item: UpgradeSpell, base: number, effects: readonly SelectedEffect[]): { plan: CostPlan; credits: Map<string, number> } {
+    const plan = planCost(item, base, effects);
     const activation = item.system?.ativacao;
-    if (!activation) return;
-    const native = nativeDiscounts(costs);
-    const total = numericCost(activation.custo) + sumDiscounts(native);
-    if (total <= 0) return;
-    const actor = actorReduction(item);
-    const selected = selectedDiscounts(total, upgradeCost(costs), [...native, ...actor, ...available(item)]);
-    // O T20 ainda subtrai o ajuste da ficha ao cobrar PM e montar o cartão.
-    activation.custo = total - sumDiscounts(selected) + sumDiscounts(actor);
-    for (const allowance of native) {
-        const cost = allowance.native;
-        const applied = selected.find(entry => entry.native === cost)?.amount ?? 0;
-        cost.cost = applied ? -applied : 0;
+    if (activation) activation.custo = plan.cost ? plan.cost - spellManaAdjustment(item) : 0;
+    // O T20 agrupa os efeitos no cartão pelo nome. Faça a soma depois de decidir os custos por documento.
+    const credits = new Map<string, number>();
+    for (const entry of effects) {
+        const label = entry.effect.name ?? "";
+        const applied = plan.discounts.find(discount => discount.native === entry)?.amount ?? 0;
+        credits.set(label, (credits.get(label) ?? 0) + positiveCost(entry.cost) - applied);
     }
+    const cast = castClones.get(item);
+    if (cast) Object.assign(cast, { plan, credits });
+    return { plan, credits };
 }
 
 const isAltaArcana = (name: string) => normalize(name) === "alta arcana";
@@ -173,10 +195,11 @@ function altaArcanaApplies(item: UpgradeSpell): boolean {
 const bravadoCost = (cost: number) => cost > 1 ? Math.max(1, cost - 1) : cost;
 
 export function bravadoManaSaving(item: UpgradeSpell, cost?: number): number {
+    const plan = castClones.get(item)?.plan;
     const activation = numericCost(item.system?.ativacao?.custo);
-    const before = cost ?? (activation > 0 ? activation + spellManaAdjustment(item) : 0);
+    const before = cost ?? plan?.cost ?? (activation > 0 ? activation + spellManaAdjustment(item) : 0);
     const after = bravadoCost(before);
-    return altaArcanaApplies(item) ? halfSpellCost(before) - halfSpellCost(after) : before - after;
+    return (plan?.half ?? altaArcanaApplies(item)) ? halfSpellCost(before) - halfSpellCost(after) : before - after;
 }
 
 export function applyBravadoManaReduction(item: UpgradeSpell): number {
@@ -184,9 +207,10 @@ export function applyBravadoManaReduction(item: UpgradeSpell): number {
     const saved = bravadoManaSaving(item);
     if (!activation || saved <= 0) return 0;
     const before = numericCost(activation.custo) + spellManaAdjustment(item);
-    activation.custo = bravadoCost(before) - spellManaAdjustment(item);
-    const cast = castClones.get(item);
-    if (cast) cast.bravado = true;
+    const after = bravadoCost(before);
+    activation.custo = after - spellManaAdjustment(item);
+    const plan = castClones.get(item)?.plan;
+    if (plan) plan.cost = after;
     return saved;
 }
 
@@ -203,48 +227,60 @@ function scopedCostEffectApplies(name: string, item: UpgradeSpell): boolean {
 }
 
 const upgradeInputs = (form: HTMLElement) => [...form.querySelectorAll<HTMLInputElement>(".aprimoramentos-list li input:not([type=hidden])")];
-const upgradeName = (input: HTMLInputElement) => input.closest("li")?.querySelector(".item-name")?.textContent?.trim() ?? "";
+const effectId = (input: HTMLInputElement) => input.name.match(/^aprs\.([^.]+)\.aplica$/)?.[1];
+const flag = (effect: UpgradeEffect, key: string) => effect.getFlag("tormenta20", key);
 
-function syncSpellEffectChoices(form: HTMLElement, item: UpgradeSpell, preferred?: HTMLInputElement): boolean {
-    const inputs = upgradeInputs(form);
-    const actor = item.actor as Pick<FoundryActor, "effects"> | undefined;
-    // O formulário nativo lê as duas coleções diretamente, sem passar pelo getter da conjuração.
-    const legacyIds = new Set([...(item.effects?.contents ?? []), ...(actor?.effects?.contents ?? [])]
-        .filter(legacySpellEffectKind).map(effect => effect.id));
-    const excluded = inputs.filter(input => {
-        const id = input.name.match(/^aprs\.([^.]+)\.aplica$/)?.[1];
-        const name = upgradeName(input);
-        return (id !== undefined && legacyIds.has(id)) || isAltaArcana(name) || !scopedCostEffectApplies(name, item);
-    });
-    for (const input of excluded) {
-        input.checked = false;
-        input.disabled = true;
-        input.closest("li")!.hidden = true;
-    }
-    const catalysts = inputs.filter(input => spellCatalyst(upgradeName(input)));
-    const eligible = catalysts.filter(input => availableCatalyst(upgradeName(input), item));
-    const choice = preferred?.checked && eligible.includes(preferred) ? preferred : eligible.find(input => input.checked);
-    for (const input of catalysts) {
-        const allowed = eligible.includes(input);
-        input.disabled = !allowed;
-        input.checked = input === choice;
-        input.closest("li")!.hidden = !allowed;
-    }
-    return catalysts.length > 0 || excluded.length > 0;
+function spellEffectChoices(item: UpgradeSpell): Map<string, UpgradeEffect> {
+    return new Map((item.validOnUseEffects ?? []).flatMap(effect => effect.id ? [[effect.id, effect]] : []));
 }
 
-function selectedUpgrades(form: HTMLElement): { costs: UseCost[]; cantrip: boolean } {
-    const costs: UseCost[] = [];
-    let cantrip = false;
-    for (const input of upgradeInputs(form)) {
-        if (input.disabled) continue;
-        const amount = input.type === "checkbox" ? Number(input.checked) : positiveCost(input.value);
-        if (!amount) continue;
-        const unit = input.closest("div")?.querySelector<HTMLInputElement>('input[type="hidden"][name$=".custo"]');
-        costs.push({ description: upgradeName(input), cost: amount * numericCost(unit?.value) });
-        cantrip ||= unit?.value === "Truque";
+function syncSpellEffectChoices(form: HTMLElement, choices: Map<string, UpgradeEffect>, preferred?: HTMLInputElement): void {
+    const inputs = upgradeInputs(form);
+    const catalysts: HTMLInputElement[] = [];
+    for (const input of inputs) {
+        const id = effectId(input);
+        if (!id) continue;
+        const effect = choices.get(id);
+        if (!effect) {
+            input.checked = false;
+            input.disabled = true;
+            input.closest("li")!.hidden = true;
+        } else if (spellCatalyst(effect.name ?? "")) catalysts.push(input);
     }
-    return { costs, cantrip };
+    const chosen = preferred?.checked && catalysts.includes(preferred) ? preferred : catalysts.find(input => input.checked);
+    for (const input of catalysts) input.checked = input === chosen;
+}
+
+interface EffectChoice { aplica?: unknown; custo?: unknown }
+type EffectSelection = Record<string, EffectChoice>;
+
+function selectedEffects(item: UpgradeSpell, choices: Map<string, UpgradeEffect>, selected: EffectSelection): SelectedEffect[] {
+    const spellEffects = new Set(item.effects?.contents ?? []);
+    return [...choices].flatMap(([id, effect]) => {
+        const entry = selected[id];
+        const qty = positiveCost(entry?.aplica);
+        if (!qty) return [];
+        return [{ effect, cost: numericCost(entry.custo) * qty, upgrade: spellEffects.has(effect), cantrip: entry.custo === "Truque" }];
+    });
+}
+
+function previewSelection(form: HTMLElement): EffectSelection {
+    return Object.fromEntries(upgradeInputs(form).flatMap(input => {
+        const id = effectId(input);
+        if (!id || input.disabled) return [];
+        const aplica = input.type === "checkbox" ? Number(input.checked) : positiveCost(input.value);
+        const custo = input.closest("div")?.querySelector<HTMLInputElement>('input[type="hidden"][name$=".custo"]')?.value;
+        return [[id, { aplica, custo }]];
+    }));
+}
+
+function quickSelection(item: UpgradeSpell, choices: Map<string, UpgradeEffect>): EffectSelection {
+    const spellEffects = new Set(item.effects?.contents ?? []);
+    return Object.fromEntries([...choices].map(([id, effect]) => {
+        const unit = flag(effect, "custo");
+        const custo = unit === "" && spellEffects.has(effect) ? "Truque" : unit;
+        return [id, { aplica: 1, custo }];
+    }));
 }
 
 interface UseDialog {
@@ -262,17 +298,30 @@ function dialogForm(app: UseDialog) {
 function displayDiscount(item: UpgradeSpell, form: HTMLFormElement): void {
     const total = form.querySelector<HTMLInputElement>(".total-cost .cost");
     if (!total || item.type !== "magia") return;
-    const managedEffects = syncSpellEffectChoices(form, item);
-    const half = altaArcanaApplies(item);
-    const { costs, cantrip } = selectedUpgrades(form);
-    const native = nativeDiscounts(costs);
-    const allowances = [...native, ...actorReduction(item), ...available(item)];
+    const choices = spellEffectChoices(item);
+    syncSpellEffectChoices(form, choices);
+    const effects = selectedEffects(item, choices, previewSelection(form));
+    const plan = planCost(item, numericCost(item.system?.ativacao?.custo), effects);
     const bravado = form.querySelector<HTMLInputElement>("[data-bravado-marcial]");
-    let note = displayNotes.get(form);
-    if (!allowances.length && !half && !managedEffects && !bravado) {
-        if (note) note.hidden = true;
-        return;
+    const after = plan.cost;
+    if (bravado) {
+        const otherSource = form.querySelector<HTMLInputElement>('[name="t20OtherSpellSource"]');
+        const reduced = bravadoCost(after);
+        bravado.disabled = !!otherSource?.checked || (plan.half ? halfSpellCost(after) <= halfSpellCost(reduced) : after <= reduced);
+        if (bravado.disabled) bravado.checked = false;
     }
+    const withBravado = bravado?.checked ? bravadoCost(after) : after;
+    const final = plan.half ? halfSpellCost(withBravado) : withBravado;
+    total.value = String(final);
+    const labels = plan.discounts.map(allowance => {
+        const amount = allowance.scope === "upgradeMana" ? `${allowance.amount} PM em aprimoramentos` : `−${allowance.amount} PM`;
+        const label = spellCatalyst(allowance.label) ? allowance.label.split(":", 1)[0].trim() : allowance.label;
+        return label ? `${label} · ${amount}` : amount;
+    });
+    if (withBravado < after) labels.push("Bravado Magimarcial · −1 PM");
+    if (plan.half && final < withBravado) labels.push(`${altaArcanaApplies(item) ? "Alta Arcana" : "Metade do custo"} · −${withBravado - final} PM`);
+    let note = displayNotes.get(form);
+    if (!note && !labels.length) return;
     if (!note) {
         note = document.createElement("p");
         note.className = "notes t20-upgrade-discount";
@@ -280,26 +329,6 @@ function displayDiscount(item: UpgradeSpell, form: HTMLFormElement): void {
         total.closest(".total-cost")?.after(note);
         displayNotes.set(form, note);
     }
-    const cost = upgradeCost(costs);
-    const before = cantrip ? 0 : positiveCost(item.system?.ativacao?.custo) + cost;
-    const selected = selectedDiscounts(before, cost, allowances);
-    const reduction = sumDiscounts(selected);
-    const after = before ? before - reduction + Math.max(0, spellManaAdjustment(item)) : 0;
-    if (bravado) {
-        const otherSource = form.querySelector<HTMLInputElement>('[name="t20OtherSpellSource"]');
-        bravado.disabled = !!otherSource?.checked || !bravadoManaSaving(item, after);
-        if (bravado.disabled) bravado.checked = false;
-    }
-    const withBravado = bravado?.checked ? bravadoCost(after) : after;
-    const final = half ? halfSpellCost(withBravado) : withBravado;
-    total.value = String(final);
-    const labels = selected.map(allowance => {
-        const amount = allowance.scope === "upgradeMana" ? `${allowance.amount} PM em aprimoramentos` : `−${allowance.amount} PM`;
-        const label = spellCatalyst(allowance.label) ? allowance.label.split(":", 1)[0].trim() : allowance.label;
-        return label ? `${label} · ${amount}` : amount;
-    });
-    if (withBravado < after) labels.push("Bravado Magimarcial · −1 PM");
-    if (half && final < withBravado) labels.push(`Alta Arcana · −${withBravado - final} PM`);
     note.hidden = !labels.length;
     note.textContent = labels.join(" · ");
 }
@@ -329,14 +358,18 @@ function patchCasting(): void {
             if (this.type !== "magia") return effects;
             let selected = false;
             const quick = castClones.get(this)?.quick;
+            const spellEffects = new Set(this.effects?.contents ?? []);
             return effects.filter(effect => {
                 const name = effect.name ?? "";
-                if (legacySpellEffectKind(effect) || !scopedCostEffectApplies(name, this)) return false;
-                if (isAltaArcana(name) && effect.changes?.some(change => change.key === "custo" && change.value === "/2")) return false;
+                const target = flag(effect, "items");
+                if (typeof target === "string" && target.trim() && !target.split(";").some(item => item.trim() === this.name)) return false;
+                if (!flag(effect, spellEffects.has(effect) ? "self" : "spell")) return false;
+                if (effect.isSuppressed || legacySpellEffectKind(effect) || isAltaArcana(name) || isBolsaMarker(name) || !scopedCostEffectApplies(name, this)) return false;
+                if (quick && (effect.disabled || flag(effect, "aumenta"))) return false;
                 if (!spellCatalyst(name)) return true;
                 if (!availableCatalyst(name, this)) return false;
                 if (!quick) return true;
-                if (effect.disabled || selected || !effect.getFlag("tormenta20", "spell") && !effect.getFlag("tormenta20", "self")) return false;
+                if (selected) return false;
                 selected = true;
                 return true;
             });
@@ -346,7 +379,7 @@ function patchCasting(): void {
         if (this.type !== "magia") return roll.call(this, options, ...args);
         const allowances = available(this);
         // O clone da conjuração é criado antes do primeiro await e pode perder o ID da magia conhecida.
-        preparingCast.set(this, { allowances, quick: options?.configureDialog === false, spellId: this.id });
+        preparingCast.set(this, { allowances, quick: options?.configureDialog === false, base: numericCost(this.system?.ativacao?.custo), spellId: this.id });
         try { return roll.call(this, options, ...args); }
         finally { preparingCast.delete(this); }
     };
@@ -363,31 +396,19 @@ function patchCasting(): void {
         // applyOnUseEffects chama este método depois de somar os efeitos ativos.
         const cast = castClones.get(this);
         if (cast?.quick) {
-            const costs = (this.validOnUseEffects ?? []).filter(effect => !effect.disabled
-                && (effect.getFlag("tormenta20", "spell") || effect.getFlag("tormenta20", "self")))
-                .map(effect => ({ description: effect.name, cost: effect.getFlag("tormenta20", "custo") }));
+            const choices = spellEffectChoices(this);
+            const effects = selectedEffects(this, choices, quickSelection(this, choices));
             cast.quick = false;
-            if (!costs.some(effect => effect.cost === "Truque")) {
-                const native = nativeDiscounts(costs);
-                applyDiscount(this, costs);
-                cast.nativeCredits = new Map();
-                for (const { label, native: cost } of native) {
-                    cast.nativeCredits.set(label, (cast.nativeCredits.get(label) ?? 0) + numericCost(cost?.cost));
-                }
-            }
+            applyCost(this, cast.base, effects);
         }
         return prepareFinalAttributes.apply(this, args);
     };
     if (_getUsageUpdates) proto._getUsageUpdates = function (args) {
-        const cast = castClones.get(this);
-        if (!args.consumeMana || !cast) return _getUsageUpdates.call(this, args);
-        const half = altaArcanaApplies(this);
-        if (!half && !cast.bravado) return _getUsageUpdates.call(this, args);
+        const plan = castClones.get(this)?.plan;
+        if (!args.consumeMana || !plan) return _getUsageUpdates.call(this, args);
+        if (!plan.cost) return _getUsageUpdates.call(this, { ...args, consumeMana: false });
         const modifier = spellManaAdjustment(this);
-        // Com Bravado, o custo interno pode ser zero. O piso vale após somar a sobretaxa.
-        const activation = cast.bravado ? numericCost(this.system?.ativacao?.custo) : Number(args.consumeMana);
-        const before = Math.max(1, activation + modifier);
-        const cost = half ? halfSpellCost(before) : before;
+        const cost = plan.half ? halfSpellCost(plan.cost) : plan.cost;
         const adjusted = cost - modifier;
         // O método nativo soma o modificador da ficha. Para zero, seu teste de verdade pularia a cobrança.
         if (adjusted) return _getUsageUpdates.call(this, { ...args, consumeMana: adjusted });
@@ -405,32 +426,51 @@ function patchCasting(): void {
     };
     if (displayCard) proto.displayCard = function (args) {
         const cast = castClones.get(this);
-        const credits = cast?.nativeCredits;
-        for (const cost of args?.options?.onUseEffects ?? []) {
-            const applied = credits?.get(String(cost.description ?? ""));
-            if (applied !== undefined && numericCost(cost.cost) < 0) cost.cost = applied;
-        }
-        if (args?.options && !args.options.truque && cast) {
-            const cost = numericCost(this.system?.ativacao?.custo) + spellManaAdjustment(this);
-            // O cartão soma a sobretaxa ao custo interno. Com Bravado ela pode ser o único PM cobrado.
-            if (cast.bravado && !this.system?.ativacao?.custo && cost >= 1) args.options.hasManaCost = false;
-            if (altaArcanaApplies(this)) args.options.halfCost = cost > 1;
+        const options = args?.options;
+        const plan = cast?.plan;
+        if (options && plan && cast.credits) {
+            const costs = options.onUseEffects ??= [];
+            syncChatCosts(costs, plan, cast.credits);
+            options.truque ||= plan.cantrip;
+            options.halfCost = plan.half && plan.cost > 1;
+            // O cartão soma o modificador da ficha. Com Bravado ele pode ser o único PM cobrado.
+            if (!this.system?.ativacao?.custo) options.hasManaCost = false;
         }
         return displayCard.call(this, args);
     };
 }
 
+function syncChatCosts(costs: UseCost[], plan: CostPlan, credits: Map<string, number>): void {
+    for (const cost of costs) {
+        const applied = credits.get(String(cost.description ?? ""));
+        if (applied !== undefined && cost.cost !== "Truque") cost.cost = applied;
+    }
+    for (const { label, scope, amount, native } of plan.discounts) {
+        if (scope === "upgradeMana" && !native) costs.push({ description: `${label} (aprimoramentos)`, cost: -amount, qty: 1 });
+    }
+}
+
+interface CastConfiguration { aprs?: EffectSelection; onUseEffects?: UseCost[]; truque?: boolean }
+
 function install(): void {
     const dlg = (game as unknown as { tormenta20?: { applications?: { AbilityUseDialog?: {
-        create(item: UpgradeSpell, ...args: unknown[]): Promise<{ onUseEffects?: UseCost[]; truque?: boolean } | null>;
+        create(item: UpgradeSpell, ...args: unknown[]): Promise<CastConfiguration | null>;
         prototype: UseDialog;
     } } } }).tormenta20?.applications?.AbilityUseDialog;
     if (!dlg) return;
     const create = dlg.create;
     dlg.create = async function (item, ...args) {
+        const base = numericCost(item?.system?.ativacao?.custo);
+        const choices = item?.type === "magia" ? spellEffectChoices(item) : undefined;
         const result = await create.call(this, item, ...args);
-        if (result && !result.truque && item?.type === "magia") {
-            try { applyDiscount(item, result.onUseEffects ?? []); } catch (error) { warn("Desconto para conjuração", error); }
+        if (result && choices) {
+            try {
+                const utils = (foundry as unknown as { utils: { expandObject(value: object): CastConfiguration } }).utils;
+                const config = utils.expandObject(result);
+                const effects = selectedEffects(item, choices, config.aprs ?? {});
+                const { plan, credits } = applyCost(item, base, effects);
+                if (!castClones.has(item)) syncChatCosts(result.onUseEffects ??= [], plan, credits);
+            } catch (error) { warn("Desconto para conjuração", error); }
         }
         return result;
     };
@@ -438,10 +478,12 @@ function install(): void {
     dlg.prototype.activateListeners = function (html) {
         listen.call(this, html);
         const form = dialogForm(this);
-        if (form && this.item.type === "magia") form.addEventListener("click", event => {
-            const input = event.target;
-            if (input instanceof HTMLInputElement && spellCatalyst(upgradeName(input))) syncSpellEffectChoices(form, this.item, input);
-        }, { capture: true });
+        if (form && this.item.type === "magia") {
+            form.addEventListener("click", event => {
+                const input = event.target;
+                if (input instanceof HTMLInputElement && effectId(input)) syncSpellEffectChoices(form, spellEffectChoices(this.item), input);
+            }, { capture: true });
+        }
         updateSpellCostPreview(this.item, form);
     };
     const inputChange = dlg.prototype._onInputChange;

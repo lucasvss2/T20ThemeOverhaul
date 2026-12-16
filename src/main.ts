@@ -190,7 +190,7 @@ Hooks.once("setup", () => {
     setupTormentaScenePowers();
     setupEconomiaHabilidade();    // Economia de Habilidade: reduz −1 PM de um poder escolhido (mín. 1); restaura ao remover
     setupInspiracao();            // Inspiração do Bardo: dialog reformulado + auto-apply (perícia/dano/Defesa/PV temp) + Gaita/Adamante
-    setupBolsaDePo();             // Bolsa de Pó: −2 PM no custo dos aprimoramentos de magias enc/ilu (não afeta o custo base)
+    setupBolsaDePo();             // Bolsa de Pó: 2 PM reservados aos aprimoramentos de magias enc/ilu
     setupStaffOfPower();
     setupPresenteDeWynlla();       // Atlas: desconto de aprimoramentos e marcação regional na cena
     setupConcentracaoCombate();   // Concentração de Combate: vantagem no ataque (+tiers: desvantagem/alvos/+10 Def-Refl)
