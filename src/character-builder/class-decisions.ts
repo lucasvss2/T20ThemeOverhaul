@@ -13,7 +13,10 @@ export interface ClassDecisions {
     dragonElement?: LinhagemElement;
     patron?: string;
     affinity?: string;
+    secondaryAffinity?: string;
+    terrains?: Record<number, string>;
     schools?: string[];
+    milestones?: Record<number, string>;
 }
 
 const dragons: Record<LinhagemElement, string> = { acido: "Ácido", eletricidade: "Eletricidade", fogo: "Fogo", frio: "Frio" };
@@ -24,8 +27,11 @@ const affinities: Record<string, { label: string; school: string; skill: string 
 };
 
 const pathRules: Record<string, { level: number; label: string; names: RegExp }> = {
-    arcanista: { level: 1, label: "Caminho do Arcanista", names: /^caminho do arcanista:/ },
+    arcanista: { level: 1, label: "Caminho do Arcanista", names: /^caminho do arcanista:\s*(bruxo|feiticeiro|mago)$/ },
     cavaleiro: { level: 5, label: "Caminho do Cavaleiro", names: /^caminho do cavaleiro:\s*(bastiao|montaria)$/ },
+    duelista: { level: 2, label: "Escola de Duelo", names: /^escola de duelo:/ },
+    frade: { level: 5, label: "Dádiva da Fé", names: /^dadiva da fe:/ },
+    mistico: { level: 6, label: "Afinidade Evoluída", names: /^afinidade (concentrada|expandida)$/ },
     paladino: { level: 5, label: "Bênção da Justiça", names: /^(bencao da justica:\s*)?(egide sagrada|montaria sagrada)$/ },
     treinador: { level: 1, label: "Tipo do melhor amigo", names: /^tipo:\s*(animal|monstro|espirito|construto|morto-vivo)$/ },
     vassalo: { level: 9, label: "Caminho de Lorde", names: /^lorde:\s*caminho do (soldado|governante)$/ },
@@ -33,7 +39,9 @@ const pathRules: Record<string, { level: number; label: string; names: RegExp }>
 
 export function classPath(catalog: CharacterCatalog, className: string, level: number) {
     const key = normalize(className);
-    const rule = pathRules[key];
+    const rule = key === "treinador" && level === 5
+        ? { level: 5, label: "Treino Especializado", names: /^(conquistar pelos numeros|treino intensivo \(treinador\))$/ }
+        : pathRules[key];
     if (rule?.level !== level) return;
     const candidates = catalog.list(entry => entry.type === "poder" && entry.category === "ability"
         && normalize(entry.subtype) === key && rule.names.test(normalize(entry.name)));
@@ -47,19 +55,49 @@ const shortName = (entry: CatalogEntry) => entry.name.split(":").at(-1)?.trim() 
 export const lineageName = (catalog: CharacterCatalog, choice: ClassDecisions) => normalize(catalog.entries.get(choice.lineage ?? "")?.name ?? "");
 
 export function classDecisionTraining(catalog: CharacterCatalog, choice: ClassDecisions): string[] {
-    const affinity = affinities[choice.affinity ?? ""];
-    if (affinity) return [affinity.skill];
-    return lineageName(catalog, choice) === "linhagem feerica basica" ? ["enga"] : [];
+    return [affinities[choice.affinity ?? ""]?.skill, affinities[choice.secondaryAffinity ?? ""]?.skill,
+        lineageName(catalog, choice) === "linhagem feerica basica" ? "enga" : undefined].filter((skill): skill is string => Boolean(skill));
 }
 
 export function classDecisionItems(choice: ClassDecisions): string[] {
-    return [choice.path, choice.lineage].filter((value): value is string => Boolean(value));
+    return [choice.path, choice.lineage, ...Object.values(choice.milestones ?? {})].filter((value): value is string => Boolean(value));
 }
 
 export function decisionData(choice: ClassDecisions): Partial<ClassDecisions> {
-    const { path, lineage, dragonElement, affinity, patron } = choice;
+    const { path, lineage, dragonElement, affinity, secondaryAffinity, patron, milestones, terrains } = choice;
     return { ...(path ? { path } : {}), ...(lineage ? { lineage } : {}), ...(dragonElement ? { dragonElement } : {}),
-        ...(affinity ? { affinity } : {}), ...(patron ? { patron } : {}) };
+        ...(affinity ? { affinity } : {}), ...(secondaryAffinity ? { secondaryAffinity } : {}), ...(patron ? { patron } : {}),
+        ...(milestones ? { milestones } : {}), ...(terrains ? { terrains } : {}) };
+}
+
+export function recordedClassDecisions(catalog: CharacterCatalog, className: string, saved: ClassDecisions | undefined, known: ReadonlySet<string>): ClassDecisions {
+    const key = normalize(className);
+    const decisions = { ...saved, path: saved?.path ?? "", milestones: { ...saved?.milestones } };
+    const owned = (entries: CatalogEntry[]) => entries.find(entry => known.has(normalize(entry.name)))?.uuid;
+    if (key === "arcanista") {
+        const previousPath = catalog.list(entry => /^caminho do arcanista:/.test(normalize(entry.name)) && entry.category === "ability");
+        if (!catalog.entries.has(decisions.path)) decisions.path = owned(previousPath) ?? "";
+        if (!catalog.entries.has(decisions.lineage ?? "")) {
+            decisions.lineage = lineageOptions(catalog).find(entry => {
+                const name = normalize(entry.name);
+                return known.has(name) || known.has(name.replace(/ basica$/, ""));
+            })?.uuid;
+        }
+    }
+    const rule = pathRules[key];
+    if (rule && rule.level > 1 && !catalog.entries.has(decisions.milestones[rule.level] ?? "")) {
+        const entries = classPath(catalog, key, rule.level)?.entries ?? [];
+        const past = entries.some(entry => entry.uuid === decisions.path) ? decisions.path : owned(entries);
+        if (past) decisions.milestones[rule.level] = past;
+    }
+    return decisions;
+}
+
+export function lineageUpgrade(catalog: CharacterCatalog, lineage: string, powerName: string): CatalogEntry | undefined {
+    const tier = normalize(powerName).match(/^heranca (aprimorada|superior)$/)?.[1];
+    if (!tier || !lineage) return;
+    const target = lineage.replace(/ basica$/, ` ${tier}`);
+    return catalog.list(entry => entry.type === "poder" && normalize(entry.subtype) === "arcanista" && normalize(entry.name) === target)[0];
 }
 
 export function lineageOptions(catalog: CharacterCatalog): CatalogEntry[] {
@@ -76,6 +114,7 @@ export function classDecisionSteps(args: {
     title: string;
     close?: string;
     existingSchools?(name: string): string[];
+    recorded?(): ClassDecisions;
     onSave?(): void;
 }): Step[] {
     const { catalog } = args;
@@ -86,20 +125,31 @@ export function classDecisionSteps(args: {
     });
     return [
         { show: async back => {
-            const path = classPath(catalog, args.className(), args.level());
+            const klass = args.className();
+            const level = args.level();
+            const current = args.choices();
+            const recovered = args.recorded?.();
+            const repairArcanist = normalize(klass) === "arcanista" && !recovered?.path;
+            const repairDuelist = normalize(klass) === "duelista" && level >= 10 && !recovered?.milestones?.[2];
+            const pathLevel = repairArcanist ? 1 : repairDuelist ? 2 : level;
+            const path = classPath(catalog, klass, pathLevel);
             if (!path) return "skip";
-            const choice = args.choices();
-            return select(back, "path", path.label, path.entries.map(entry => asCard(entry, shortName(entry))), choice.path, id => {
-                if (choice.path === id) return;
-                choice.path = id;
-                delete choice.lineage;
-                delete choice.dragonElement;
-                delete choice.patron;
+            const chosen = pathLevel === 1 ? current.path || recovered?.path : current.milestones?.[pathLevel] ?? recovered?.milestones?.[pathLevel];
+            return select(back, "path", path.label, path.entries.map(entry => asCard(entry, shortName(entry))), chosen ?? "", id => {
+                if (pathLevel > 1) current.milestones = { ...current.milestones, [pathLevel]: id };
+                else if (current.path !== id) {
+                    current.path = id;
+                    current.lineage = id === recovered?.path ? recovered.lineage : undefined;
+                    delete current.dragonElement;
+                    delete current.patron;
+                }
             });
         } },
         { show: async back => {
             const choice = args.choices();
-            if (args.level() !== 1 || normalize(catalog.entries.get(choice.path)?.name ?? "") !== "caminho do arcanista: feiticeiro") return "skip";
+            const recovered = args.recorded?.();
+            if (normalize(catalog.entries.get(choice.path || recovered?.path || "")?.name ?? "") !== "caminho do arcanista: feiticeiro"
+                || args.level() !== 1 && !!recovered?.lineage && !choice.path) return "skip";
             const options = lineageOptions(catalog).map(entry => asCard(entry, entry.name.replace(/\s+Básica$/i, "")));
             return select(back, "lineage", "Herança do Feiticeiro", options, choice.lineage ?? "", id => {
                 if (choice.lineage === id) return;
@@ -110,7 +160,7 @@ export function classDecisionSteps(args: {
         } },
         { show: async back => {
             const choice = args.choices();
-            if (args.level() !== 1 || lineageName(catalog, choice) !== "linhagem draconica basica") return "skip";
+            if (lineageName(catalog, choice) !== "linhagem draconica basica") return "skip";
             const options = LINHAGEM_ELEMENTS.map(value => ({ value, label: dragons[value] }));
             return select(back, "dragonElement", "Elemento da Linhagem Dracônica", options, choice.dragonElement ?? "", id => {
                 choice.dragonElement = options.find(option => option.value === id)?.value;
@@ -118,7 +168,8 @@ export function classDecisionSteps(args: {
         } },
         { show: async back => {
             const choice = args.choices();
-            if (args.level() !== 1 || lineageName(catalog, choice) !== "linhagem abencoada basica") return "skip";
+            const past = args.recorded?.();
+            if (lineageName(catalog, choice) !== "linhagem abencoada basica" && (past?.patron || lineageName(catalog, past ?? EMPTY_CLASS_DECISIONS()) !== "linhagem abencoada basica")) return "skip";
             const options = [...catalog.deities].filter(([, deity]) => !deity.minor && normalize(deity.name) !== "panteao")
                 .map(([value, deity]) => entryCard({ value, label: deity.name, source: deity.source }, catalog.entries.get(deity.record ?? "")));
             return select(back, "patron", "Divindade da Linhagem Abençoada", options, choice.patron ?? "", id => { choice.patron = id; });
@@ -134,9 +185,37 @@ export function classDecisionSteps(args: {
             });
         } },
         { show: async back => {
+            const choice = args.choices();
+            if (normalize(args.className()) !== "mistico" || args.level() !== 6
+                || normalize(catalog.entries.get(choice.milestones?.[6] ?? "")?.name ?? "") !== "afinidade expandida") {
+                if (choice.secondaryAffinity) delete choice.schools;
+                delete choice.secondaryAffinity;
+                return "skip";
+            }
+            const primary = args.recorded?.()?.affinity;
+            const options = Object.entries(affinities).filter(([value]) => value !== primary)
+                .map(([value, affinity]) => ({ value, label: affinity.label, description: `Escola de magia · ${SCHOOLS[affinity.school as keyof typeof SCHOOLS]}` }));
+            return select(back, "secondAffinity", "Segunda afinidade do Místico", options, choice.secondaryAffinity ?? "", id => {
+                choice.secondaryAffinity = id;
+                const saved = args.existingSchools?.("Místico") ?? [];
+                if (saved.length >= 3) choice.schools = validSchools([...saved, affinities[id].school]);
+            });
+        } },
+        { show: async back => {
+            const level = args.level();
+            if (normalize(args.className()) !== "cacador" || ![3, 7, 11, 15, 19].includes(level)) return "skip";
+            const current = args.choices();
+            const known = Object.values(args.recorded?.()?.terrains ?? {});
+            const terrains = ["Aquático", "Ártico", "Colina", "Deserto", "Floresta", "Montanha", "Pântano", "Planície", "Subterrâneo", "Urbano"];
+            if (level >= 11) terrains.push("Área de Tormenta");
+            return select(back, "terrain", "Terreno de Explorador", terrains.map(value => ({
+                value, label: value, description: known.includes(value) ? "Aumenta em +2 o bônus neste terreno." : "Passa a receber os benefícios de Explorador neste terreno.",
+            })), current.terrains?.[level] ?? "", id => { current.terrains = { [level]: id }; });
+        } },
+        { show: async back => {
             const name = args.className();
             const choice = args.choices();
-            if (!spellAllowance(name, args.level())?.schools || args.existingSchools?.(name).length === 3) return "skip";
+            if (!spellAllowance(name, args.level())?.schools || (args.existingSchools?.(name).length ?? 0) >= 3) return "skip";
             const options = Object.entries(SCHOOLS).map(([value, label]) => ({ value, label }));
             const affinity = affinities[choice.affinity ?? ""];
             if (normalize(name) === "mistico" && affinity) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CharacterCatalog, type CatalogEntry } from "@/character-builder/catalog";
-import { classDecisionItems, classDecisionTraining, classPath, lineageOptions } from "@/character-builder/class-decisions";
-import { learnedSpells, spellFitsClass } from "@/character-builder/choices";
+import { classDecisionItems, classDecisionTraining, classPath, lineageOptions, lineageUpgrade, recordedClassDecisions } from "@/character-builder/class-decisions";
+import { learnedSpells, levelGrantedItems, spellFitsClass } from "@/character-builder/choices";
 
 function power(name: string, subtype: string, category = "ability"): CatalogEntry {
     return { uuid: name, name, subtype, category, type: "poder", source: "Jogo do Ano", system: {} };
@@ -35,6 +35,19 @@ describe("decisões de habilidades de classe", () => {
         expect(classDecisionTraining(catalog, choice)).toEqual(["enga"]);
         expect(classDecisionTraining(catalog, { path: "", affinity: "terra" })).toEqual(["inve"]);
     });
+
+    it("recupera o caminho e a linhagem de uma ficha anterior ao criador", () => {
+        const path = power("Caminho do Arcanista: Feiticeiro", "Arcanista");
+        const base = power("Linhagem Dracônica Básica", "Arcanista");
+        const advanced = power("Linhagem Dracônica Aprimorada", "Arcanista");
+        const other = power("Linhagem Feérica Aprimorada", "Arcanista");
+        const catalog = catalogWith(path, base, advanced, other);
+        const restored = recordedClassDecisions(catalog, "Arcanista", undefined, new Set(["caminho do arcanista: feiticeiro", "linhagem draconica"]));
+        expect(restored).toMatchObject({ path: path.uuid, lineage: base.uuid });
+        expect(lineageUpgrade(catalog, "linhagem draconica basica", "Herança Aprimorada")).toBe(advanced);
+        expect(levelGrantedItems(catalog, "Arcanista", 6, { classId: "class", attribute: "", path: "", power: "power", spells: [], additionalAbilities: [advanced.uuid] }))
+            .toEqual([advanced.uuid, "power"]);
+    });
 });
 
 describe("magias das escolhas de classe", () => {
@@ -43,11 +56,13 @@ describe("magias das escolhas de classe", () => {
     });
 
     it("aplica círculo, escolas, Necromante e Linhagem Abençoada ao catálogo de magias", () => {
-        expect(spellFitsClass(spell("evo", "arc"), "arc", 1, "necromante", "")).toBe(false);
+        expect(spellFitsClass(spell("enc", "arc"), "arc", 1, "necromante", "")).toBe(false);
+        expect(spellFitsClass(spell("evo", "arc"), "arc", 1, "necromante", "")).toBe(true);
         expect(spellFitsClass(spell("nec", "div"), "arc", 1, "necromante", "")).toBe(true);
         expect(spellFitsClass(spell("nec", "div"), "arc", 1, "feiticeiro", "")).toBe(false);
         expect(spellFitsClass(spell("abj", "div"), "arc", 2, "feiticeiro", "linhagem abencoada basica")).toBe(true);
         expect(spellFitsClass(spell("abj", "div", 2), "arc", 2, "feiticeiro", "linhagem abencoada basica")).toBe(false);
+        expect(spellFitsClass(spell("abj", "div", 2), "arc", 2, "feiticeiro", "linhagem abencoada basica", undefined, 3)).toBe(true);
         expect(spellFitsClass(spell("abj", "uni"), "arc", 1, "", "", ["enc", "tra", "ilu"])).toBe(false);
         expect(spellFitsClass(spell("abj", "arc", 2), "arc", 1, "mago", "")).toBe(false);
     });

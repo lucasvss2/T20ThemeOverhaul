@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ageBand, classPowerGroup, spellAllowance } from "@/character-builder/rules";
+import { ageBand, canAdvanceClass, CLASS_ABILITIES, classPowerGroup, levelPowerGroups, spellAllowance, spellcastingAttribute, startingClassSkills } from "@/character-builder/rules";
 import { validSchools } from "@/character-builder/spell-schools";
 import { allowsMinorDevotee, minorDeities, minorDeity, minorDevotionMana } from "@/divindades/minor-catalog";
 import { spellAllowedByDevotion } from "@/divindades/minor-runtime";
@@ -8,6 +8,22 @@ import { MODULE_ID } from "@/constants";
 import { COMPLICATION_POWER_FLAG, isComplicationPowerSuspended, qualifiesForClassComplicationPower } from "@/character-builder/complications";
 
 describe("progressão de conjuradores", () => {
+    it("mantém as três magias iniciais do Feiticeiro e só concede novas magias em níveis ímpares de Arcanista", () => {
+        expect(Array.from({ length: 6 }, (_, i) => spellAllowance("Arcanista", i + 1, "feiticeiro")?.count)).toEqual([3, 0, 1, 0, 1, 0]);
+        expect(spellAllowance("Arcanista", 5, "feiticeiro")?.circle).toBe(2);
+    });
+
+    it("concede ao Mago a magia adicional do círculo recém-aberto", () => {
+        expect([1, 2, 5, 9, 13, 17].map(level => {
+            const spells = spellAllowance("Arcanista", level, "mago")!;
+            return [spells.count, spells.bonusCircle];
+        })).toEqual([[4, undefined], [1, undefined], [1, 2], [1, 3], [1, 4], [1, 5]]);
+        expect(spellcastingAttribute("Arcanista", "feiticeiro")).toBe("car");
+        expect(spellcastingAttribute("Arcanista", "mago")).toBe("int");
+        expect(spellAllowance("Usurpador", 9)).toMatchObject({ circle: 3, count: 0, type: "div" });
+        expect(spellAllowance("Ventanista", 6)).toMatchObject({ circle: 2, count: 1, fixedSchools: ["enc", "ilu"] });
+    });
+
     it("usa a progressão do Bardo para o Magimarcialista", () => {
         expect(classPowerGroup("Magimarcialista")).toBe("bardo");
         expect(spellAllowance("Magimarcialista", 1)).toEqual({ type: "arc", circle: 1, count: 2, schools: true });
@@ -23,6 +39,34 @@ describe("progressão de conjuradores", () => {
         expect(ageBand(80, "Elfo")?.name).toBe("Jovem");
         expect(ageBand(125, "Elfo")?.name).toBe("Adulto");
         expect(ageBand(9, "Goblin")?.name).toBe("Adolescente");
+    });
+});
+
+describe("progressão das classes e variantes", () => {
+    it("concede as habilidades nos níveis corretos, inclusive nos níveis iniciais", () => {
+        expect(CLASS_ABILITIES.bucaneiro[2]).toContain("Evasão (Bucaneiro)");
+        expect(CLASS_ABILITIES.inventor[9]).toContain("Fabricar Item Mágico");
+        expect(CLASS_ABILITIES.lutador[5]).toContain("Golpe Cruel");
+        expect(CLASS_ABILITIES.nobre[4]).toContain("Gritar Ordens");
+        expect(CLASS_ABILITIES.seteiro[10]).toContain("Rajada de Flechas");
+    });
+
+    it("reutiliza a classe da ficha e impede que sua variante seja oferecida para multiclasse", () => {
+        expect(canAdvanceClass("Arcanista", ["Arcanista"])).toBe(true);
+        expect(canAdvanceClass("Necromante", ["Arcanista"])).toBe(false);
+        expect(canAdvanceClass("Bardo", ["Magimarcialista"])).toBe(false);
+        expect(canAdvanceClass("Arcanista", ["Magimarcialista"])).toBe(true);
+        expect(canAdvanceClass("Melhor Amigo", [])).toBe(false);
+    });
+
+    it("distingue níveis sem poder e os grupos previstos para os poderes de Vassalo", () => {
+        expect(levelPowerGroups("Vassalo", 8)).toEqual([]);
+        expect(levelPowerGroups("Vassalo", 7)).toEqual(["cavaleiro", "guerreiro"]);
+        expect(levelPowerGroups("Vassalo", 9, "caminho do governante")).toEqual(["nobre"]);
+        expect(levelPowerGroups("Vassalo", 9, "caminho do soldado")).toEqual(["guerreiro"]);
+        expect(levelPowerGroups("Capanga", 9)).toEqual(["ladino"]);
+        expect(levelPowerGroups("Cavaleiro", 9)).toBeUndefined();
+        expect(startingClassSkills("Ventanista", "", 2)).toMatchObject({ count: 8, fixed: ["ladi", "refl"] });
     });
 });
 

@@ -4,14 +4,14 @@ import { isWynllaPower, isWynllaSpellChoice, WYNLLA_SPELL_FLAG } from "@/atlas/w
 import { T20Overlay } from "@/overlay/T20Overlay";
 import { warn } from "@/utils/logging";
 import { CharacterCatalog } from "./catalog";
-import { classAbilities, chooseLevel, entryOptions, learnedSpells, learnedSpellTradition, values, type LevelChoice } from "./choices";
+import { chooseLevel, entryOptions, learnedSpellTradition, levelGrantedItems, playerClassEntries, values, type LevelChoice } from "./choices";
 import { checkboxes, ensureBuilderStyles, step } from "./dialog";
-import { ageBand, MAX_LEVEL, normalize, resourceAfterAdvance, spellAllowance } from "./rules";
+import { ageBand, canAdvanceClass, MAX_LEVEL, normalize, resourceAfterAdvance, spellAllowance, spellcastingAttribute } from "./rules";
 import { embedCharacterItems, type CharacterActor } from "./create";
 import { CHARACTER_SCHOOLS_FLAG, MAGIMARCIAL_SCHOOLS_FLAG, validSchools } from "./spell-schools";
 import { allowsMinorDevotee, isDivineClass } from "@/divindades/minor-catalog";
 import { hasClass, worshipedMinorDeity } from "@/divindades/minor-runtime";
-import { CLASS_DECISIONS_FLAG, classDecisionItems, classDecisionTraining, decisionData, type ClassDecisions } from "./class-decisions";
+import { CLASS_DECISIONS_FLAG, classDecisionTraining, decisionData, type ClassDecisions } from "./class-decisions";
 import { LINHAGEM_DRACONICA_ELEMENT_FLAG, readLinhagemElement, syncLinhagem } from "@/linhagem-draconica";
 
 export const PROGRESSION_SETTING = "characterLevelRequests";
@@ -142,19 +142,23 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
     const existing = owned.get(choice.classId);
     if (!selected && !existing) throw new Error("A classe escolhida não está mais no catálogo.");
     const className = selected?.name ?? existing!.name;
-    if (!viableClass(actor, className)) throw new Error("A classe escolhida não está disponível para esta devoção.");
+    if (!canAdvanceClass(className, classItems(actor).map(item => item.name)) || !viableClass(actor, className)) {
+        throw new Error("A classe escolhida não está disponível para esta ficha.");
+    }
     const classLevel = Number(existing?.system.niveis ?? 0) + 1;
     const attr = normalize(catalog.entries.get(choice.power)?.name ?? "") === "aumento de atributo" ? choice.attribute : "";
-    const ids = [...new Set([...classAbilities(catalog, className, classLevel), choice.power, ...classDecisionItems(choice), choice.bonusPower, ...learnedSpells(choice)]
-        .filter((id): id is string => Boolean(id)))];
+    const ids = levelGrantedItems(catalog, className, classLevel, choice, new Set((actor.items?.contents ?? []).map(item => normalize(item.name))));
     const native = actor.system?.attributes;
     const pv = { current: Number(native?.pv?.value ?? 0), max: Number(native?.pv?.max ?? 0) };
     const pm = { current: Number(native?.pm?.value ?? 0), max: Number(native?.pm?.max ?? 0) };
-    const originalAttribute = Number((actor.system?.atributos?.[attr] as { base?: number } | undefined)?.base ?? 0);
+    const attributes = [...new Set([attr, ...(choice.bonusAttributes ?? [])].filter(Boolean))];
+    const originalAttributes = Object.fromEntries(attributes.map(key => [`system.atributos.${key}.base`,
+        Number((actor.system?.atributos?.[key] as { base?: number } | undefined)?.base ?? 0)]));
     const added = await Promise.all(ids.map(async (id, i) => ({ ...await catalog.item(id), _id: itemId(request.id, i + 1) })));
-    const casting = spellAllowance(className, classLevel);
-    for (const [index, item] of added.entries()) if (item.type === "magia" && casting) {
-        item.flags = { ...item.flags, [MODULE_ID]: { ...item.flags?.[MODULE_ID], spellTradition: learnedSpellTradition(choice, catalog, ids[index], casting.type), builderSpellClass: normalize(className) } };
+    const casting = spellAllowance(className, classLevel, choice.castingPath);
+    for (const [index, item] of added.entries()) if (item.type === "magia") {
+        if (item.system.resistencia) item.system.resistencia.atributo = spellcastingAttribute(className, choice.castingPath);
+        item.flags = { ...item.flags, [MODULE_ID]: { ...item.flags?.[MODULE_ID], spellTradition: learnedSpellTradition(choice, catalog, ids[index], casting?.type ?? "div"), builderSpellClass: normalize(className) } };
     }
     const wynlla = added.find(isWynllaPower);
     if (wynlla) {
@@ -178,7 +182,7 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
     let increasedAttribute = false;
     let changedDragonElement = false;
     const originalDragonElement = readLinhagemElement(actor);
-    const dragonElement = classLevel === 1 ? choice.dragonElement : undefined;
+    const dragonElement = originalDragonElement ? undefined : choice.dragonElement;
     try {
         await embedCharacterItems(actor, created, { t20BuilderLinhagem: Boolean(dragonElement) });
         if (existing) {
@@ -186,8 +190,8 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
             advancedExisting = true;
         }
         if (actor.nivel !== current.level + 1) throw new Error("O novo nível da ficha divergiu do plano de progressão.");
-        if (attr) {
-            await actor.update({ [`system.atributos.${attr}.base`]: originalAttribute + 1 });
+        if (attributes.length) {
+            await actor.update(Object.fromEntries(Object.entries(originalAttributes).map(([key, base]) => [key, Number(base) + 1])));
             increasedAttribute = true;
         }
         if (dragonElement) {
@@ -199,14 +203,14 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
         const schools = validSchools(choice.schools);
         const key = normalize(className);
         const decisions = decisionData(choice);
-        const training = classLevel === 1 ? classDecisionTraining(catalog, choice) : [];
+        const training = classDecisionTraining(catalog, choice);
         await actor.update({
             "system.attributes.pv.value": resourceAfterAdvance(pv.current, pv.max, Number(actor.system?.attributes?.pv?.max ?? pv.max)),
             "system.attributes.pm.value": resourceAfterAdvance(pm.current, pm.max, Number(actor.system?.attributes?.pm?.max ?? pm.max)),
             [`flags.${MODULE_ID}.lastCharacterAdvance`]: request.id,
             ...(Object.keys(decisions).length ? { [`flags.${MODULE_ID}.${CLASS_DECISIONS_FLAG}.${key}`]: decisions } : {}),
             ...Object.fromEntries(training.map(skill => [`system.pericias.${skill}.treinado`, true])),
-            ...(schools.length === 3 ? { [`flags.${MODULE_ID}.${CHARACTER_SCHOOLS_FLAG}.${key}`]: schools } : {}),
+            ...(schools.length >= 3 ? { [`flags.${MODULE_ID}.${CHARACTER_SCHOOLS_FLAG}.${key}`]: schools } : {}),
             ...(schools.length === 3 && key === "magimarcialista" ? { [`flags.${MODULE_ID}.${MAGIMARCIAL_SCHOOLS_FLAG}`]: schools } : {}),
         });
     } catch (error) {
@@ -219,7 +223,7 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
                     : { [`flags.${MODULE_ID}.-=${LINHAGEM_DRACONICA_ELEMENT_FLAG}`]: null });
                 await syncLinhagem(actor);
             }
-            await actor.update({ "system.attributes.pv.value": pv.current, "system.attributes.pm.value": pm.current, ...(increasedAttribute ? { [`system.atributos.${attr}.base`]: originalAttribute } : {}) });
+            await actor.update({ "system.attributes.pv.value": pv.current, "system.attributes.pm.value": pm.current, ...(increasedAttribute ? originalAttributes : {}) });
         } catch (cleanup) { warn("Level UP: não foi possível restaurar a ficha após falha", actor.id, cleanup); }
         throw error;
     }
@@ -249,7 +253,7 @@ async function openProgression(actor: CharacterActor, request: Request, announce
             owned.set(key, item);
             counts.set(key, Number(item.system.niveis ?? 0));
         }
-        const available = entryOptions(catalog.list(entry => entry.type === "classe"));
+        const available = entryOptions(playerClassEntries(catalog));
         for (const [key, item] of owned) {
             const option = available.find(entry => entry.value === key);
             if (option) option.label = `${item.name} · classe atual (${counts.get(key)})`;
@@ -267,6 +271,13 @@ async function openProgression(actor: CharacterActor, request: Request, announce
         const flags = actor.flags?.[MODULE_ID];
         const schools = { ...(flags?.[CHARACTER_SCHOOLS_FLAG] as Record<string, string[]> | undefined) };
         const decisions = flags?.[CLASS_DECISIONS_FLAG] as Record<string, ClassDecisions> | undefined;
+        const spells = (actor.items?.contents ?? []).filter(item => item.type === "magia");
+        const onlyNecromancerCasts = classNames.some(name => normalize(name) === "necromante")
+            && !classNames.some(name => normalize(name) !== "necromante" && spellAllowance(name, 1));
+        const necromancy = spells.filter(item => {
+            const source = item.flags?.[MODULE_ID]?.builderSpellClass;
+            return source === "necromante" || !source && onlyNecromancerCasts;
+        });
         const legacy = validSchools(flags?.[MAGIMARCIAL_SCHOOLS_FLAG]);
         if (legacy.length === 3) schools.magimarcialista = legacy;
         const choice = await chooseLevel({ catalog, classes: available, classCounts: counts, level: request.level + 1,
@@ -275,6 +286,7 @@ async function openProgression(actor: CharacterActor, request: Request, announce
             title: `${actor.name} · Nível ${request.level + 1}`, close: "Fazer mais tarde", draft, lockPhysical: band?.lockPhysical,
             canCastArcane: actor.items?.contents.some(item => isWynllaSpellChoice(item, classNames)),
             schools, decisions, onSave: choice => writeDraft(request, choice), divineCircle: worshipedMinorDeity(actor)?.status,
+            necromancy: { total: necromancy.length, necromancy: necromancy.filter(item => item.system.escola === "nec").length },
             classAllowed: name => viableClass(actor, name),
         });
         if (!choice) return;

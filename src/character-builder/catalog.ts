@@ -178,11 +178,19 @@ export class CharacterCatalog {
         const deserter = makeEntry("atlas:desertor", "Desertor da Supremacia", "Supremacia Purista", "origem", "Atlas de Arton, p. 473", "Treino em Guerra e proficiência com espada bastarda e escudos. +2 no ataque ao empunhar espada bastarda e escudo pesado juntos.");
         const wynlla = makeEntry("atlas:wynlla", "Presente de Wynlla", "Magia", "geral", "Atlas de Arton, p. 111", "Escolha uma magia arcana de 1º círculo que conheça. Reduza os aprimoramentos dela em 1 PM. Em Wynlla, use seu atributo-chave como desconto para aprimoramentos de magias arcanas.");
         for (const entry of [deserter, wynlla]) if (!this.list(item => normalize(item.name) === normalize(entry.name)).length) this.entries.set(entry.uuid, entry);
-        if (this.list(item => item.type === "classe" && normalize(item.name) === "atleta").length
-            && !this.list(item => item.category === "ability" && normalize(item.subtype) === "atleta" && normalize(item.name) === "facanha atletica").length) {
-            const feat = makeEntry("herois:facanha-atletica", "Façanha Atlética", "Atleta", "ability", "Heróis de Arton, p. 26",
-                "Em um teste de perícia, você pode gastar até sua Força em PM para receber +2 no teste por PM gasto.");
-            this.entries.set(feat.uuid, feat);
+        const classFallbacks = [
+            makeEntry("herois:facanha-atletica", "Façanha Atlética", "Atleta", "ability", "Heróis de Arton, p. 26",
+                "Em um teste de perícia, você pode gastar até sua Força em PM para receber +2 no teste por PM gasto."),
+            makeEntry("herois:rajada-de-flechas", "Rajada de Flechas", "Seteiro", "ability", "Heróis de Arton, pp. 40–41",
+                "A partir do 10º nível, gaste uma ação completa, 2 PM e uma munição. Escolha um ponto ao alcance da arma. Compare um único ataque à distância com a Defesa de cada inimigo a até 3m do ponto. Role o dano uma vez, com +2 por inimigo acertado, e aplique o total a cada inimigo atingido."),
+            makeEntry("herois:o-grande-golpe", "O Grande Golpe", "Ventanista", "ability", "Heróis de Arton, p. 46",
+                "No início de cada aventura, escolha uma magia arcana ou divina por ponto de Inteligência e associe a cada escolha um tipo de cena. Pode repetir a mesma magia. Durante a aventura, cada escolha permite lançar aquela magia uma vez numa cena do tipo correspondente, sem gastar PM. Use Inteligência como atributo-chave e limite de 20 PM. A habilidade em si não é mágica."),
+        ];
+        const classes = new Set(this.list(item => item.type === "classe").map(item => normalize(item.name)));
+        for (const feat of classFallbacks) {
+            const klass = normalize(feat.subtype);
+            if (classes.has(klass) && !this.list(item => item.category === "ability" && normalize(item.subtype) === klass
+                && normalize(item.name) === normalize(feat.name)).length) this.entries.set(feat.uuid, feat);
         }
     }
 

@@ -97,7 +97,8 @@ const skillAliases = new Map([...T20_SKILLS, { key: "ofic", label: "Ofício" }].
 const parseSkill = (value: string) => skillAliases.get(normalize(value.replace(/\([^)]*\)/g, "").replace(/[^\p{L}\s]+/gu, "")));
 
 export function classSkills(text: string, count: number) {
-    const [base = "", optional = ""] = text.split(/\s*,?\s*mais\s+\d+\s+a\s+sua\s+escolha\s+entre\s+/i);
+    const cleaned = text.replace(/(\p{L})-\s+(?=\p{L})/gu, "$1").replace(/\)\s+(?=\p{Lu})/gu, "), ");
+    const [base = "", optional = ""] = cleaned.split(/\s*,?\s*mais\s+\d+\s+a\s+sua\s+escolha\s+entre\s+/i);
     const groups = base.split(/,|\s+e\s+/).map(group => group.split(/\s+ou\s+/).map(parseSkill).filter((key): key is string => Boolean(key))).filter(group => group.length);
     const choices = optional.split(/,|\s+e\s+/).map(parseSkill).filter((key): key is string => Boolean(key));
     return { fixed: groups.filter(group => group.length === 1).map(([key]) => key), alternatives: groups.filter(group => group.length > 1), choices, count };
@@ -107,42 +108,137 @@ export const CLASS_ABILITIES: Record<string, Record<number, string[]>> = {
     arcanista: { 1: ["Magias (Arcanista)"], 20: ["Alta Arcana"] },
     barbaro: { 1: ["Fúria"], 3: ["Instinto Selvagem"], 5: ["Redução de Dano"], 20: ["Fúria Titânica"] },
     bardo: { 1: ["Inspiração", "Magias (Bardo)"], 2: ["Eclético"], 20: ["Artista Completo"] },
-    bucaneiro: { 1: ["Audácia", "Insolência"], 2: ["Esquiva Sagaz"], 4: ["Evasão (Bucaneiro)"], 8: ["Panache"], 10: ["Evasão Aprimorada (Bucaneiro)"], 20: ["Sorte do Louco"] },
+    bucaneiro: { 1: ["Audácia", "Insolência"], 2: ["Evasão (Bucaneiro)"], 3: ["Esquiva Sagaz"], 5: ["Panache"], 10: ["Evasão Aprimorada (Bucaneiro)"], 20: ["Sorte do Louco"] },
     cacador: { 1: ["Marca da Presa", "Rastreador"], 3: ["Explorador"], 5: ["Caminho do Explorador"], 20: ["Mestre Caçador"] },
     cavaleiro: { 1: ["Baluarte", "Código de Honra"], 2: ["Duelo"], 11: ["Resoluto"], 20: ["Bravura Final"] },
     clerigo: { 1: ["Devoto Fiel (Clérigo)", "Magias (Clérigo)"], 20: ["Mão da Divindade"] },
     druida: { 1: ["Devoto Fiel (Druida)", "Empatia Selvagem (Druida)", "Magias (Druida)"], 2: ["Caminho dos Ermos"], 20: ["Força da Natureza"] },
-    frade: { 1: ["Devoto Fiel (Frade)", "Erudição", "Magias (Frade)"], 2: ["Versiculário"], 5: ["Dádiva da Fé"], 20: ["Solo Santificado"] },
+    frade: { 1: ["Devoto Fiel (Frade)", "Erudição", "Magias (Frade)"], 2: ["Versiculário"], 20: ["Solo Santificado"] },
     guerreiro: { 1: ["Ataque Especial"], 3: ["Durão"], 6: ["Ataque Extra"], 20: ["Campeão"] },
-    inventor: { 1: ["Engenhosidade (Inventor)", "Protótipo"], 2: ["Fabricar Item Superior"], 3: ["Comerciante"], 7: ["Fabricar Item Mágico"], 20: ["Obra-Prima"] },
+    inventor: { 1: ["Engenhosidade (Inventor)", "Protótipo"], 2: ["Fabricar Item Superior"], 3: ["Comerciante"], 7: ["Encontrar Fraqueza"],
+        9: ["Fabricar Item Mágico"], 10: ["Olho de Dragão"], 20: ["Obra-Prima"] },
     ladino: { 1: ["Ataque Furtivo", "Especialista"], 2: ["Evasão (Ladino)"], 4: ["Esquiva Sobrenatural (Ladino)"], 8: ["Olhos nas Costas"], 10: ["Evasão Aprimorada (Ladino)"], 20: ["A Pessoa Certa para o Trabalho"] },
-    lutador: { 1: ["Briga", "Golpe Relâmpago"], 3: ["Casca Grossa"], 5: ["Golpe Cruel"], 10: ["Golpe Violento"], 20: ["Dono da Rua"] },
+    lutador: { 1: ["Briga", "Golpe Relâmpago"], 3: ["Casca Grossa"], 5: ["Golpe Cruel"], 9: ["Golpe Violento"], 20: ["Dono da Rua"] },
     magimarcialista: { 1: ["Cadência Magimarcial", "Magificação", "Magias (Magimarcialista)"], 2: ["Bravado Magimarcial"], 3: ["Dança Defensiva"], 7: ["Arte Sublime"], 20: ["Crescendo Vitorioso"] },
     mistico: { 1: ["Afinidade", "Ataque Elemental", "Magias"], 2: ["Língua Primordial"], 3: ["Tradição Oral"], 4: ["Sexto Sentido"], 20: ["Comunhão Suprema"] },
-    necromante: { 1: ["Falar com Mortos", "Magias (Necromante)"], 2: ["Animar Cadáver"], 3: ["Necrologia"], 4: ["Distorção Necrótica"], 5: ["Necropotência"], 20: ["Domínio Sobre a Morte"] },
-    nobre: { 1: ["Autoconfiança", "Espólio", "Orgulho"], 2: ["Riqueza"], 3: ["Gritar Ordens"], 5: ["Presença Aristocrática"], 7: ["Palavras Afiadas"], 20: ["Realeza"] },
+    necromante: { 1: ["Caminho do Arcanista: Necromante", "Falar com Mortos", "Magias (Necromante)"], 2: ["Animar Cadáver"], 3: ["Necrologia"],
+        4: ["Distorção Necrótica"], 5: ["Necropotência"], 20: ["Domínio Sobre a Morte"] },
+    nobre: { 1: ["Autoconfiança", "Espólio", "Orgulho"], 2: ["Palavras Afiadas"], 3: ["Riqueza"], 4: ["Gritar Ordens"], 5: ["Presença Aristocrática"], 20: ["Realeza"] },
     paladino: { 1: ["Abençoado", "Código do Herói", "Golpe Divino"], 2: ["Cura pelas Mãos"], 3: ["Aura Sagrada"], 20: ["Vingador Sagrado"] },
-    treinador: { 1: ["Direcionar", "Melhor Amigo"], 2: ["Domar Criatura"], 5: ["Treino Especializado"], 6: ["Sincronia de Combate"], 20: ["Sincronia Perfeita"] },
+    treinador: { 1: ["Direcionar", "Melhor Amigo"], 2: ["Domar Criatura"], 6: ["Sincronia de Combate"], 20: ["Sincronia Perfeita"] },
+    alquimista: { 1: ["Engenhosidade", "Laboratório Pessoal"], 2: ["Alquimista Iniciado"], 3: ["Mistura Básica"], 5: ["Aplicação Rápida"],
+        7: ["Magia Engarrafada"], 8: ["Odores Alquímicos"], 9: ["Fabricar Emulsão"], 10: ["Mestre Alquimista"], 11: ["Bombardeio Eficiente"], 20: ["Pedra Filosofal"] },
+    atleta: { 1: ["Briga", "Façanha Atlética"], 2: ["Arremesso Atlético", "Poderio Muscular"], 3: ["Casca Grossa"], 5: ["Mais Alto e Mais Rápido"], 9: ["Disciplina Atlética"], 20: ["Corpo Ideal"] },
+    burgues: { 1: ["Meios de Produção", "Orgulho", "Poder Monetário"], 2: ["Desmoralizar"], 3: ["Negociante Nato"], 4: ["Suborno"], 5: ["Ostentação"], 9: ["Novo Rico"], 20: ["Magnata"] },
+    capanga: { 1: ["Ataque Furtivo Brutal"], 2: ["Evasão", "Poder de Ladino"], 3: ["Rápido e Rasteiro"], 4: ["Cara Feia"], 6: ["Flanquear Aprimorado"],
+        8: ["Olhos nas Costas"], 10: ["Evasão Aprimorada"], 20: ["Debulhar Inimigos"] },
+    cruzado: { 1: ["Devoto Fiel", "Magias (Cruzado)", "Presente dos Deuses"], 2: ["Alma Guerreira"], 3: ["Fé Inabalável"], 10: ["Oração Marcial"], 20: ["Guerreiro Santificado"] },
+    duelista: { 1: ["Duelo", "Insolência"], 3: ["Esquiva Sagaz"], 4: ["Truques de Capa"], 20: ["Duelista Lendário"] },
+    ermitao: { 1: ["Devoto Fiel", "Empatia Selvagem", "Magias (Ermitão)"], 3: ["Sítio Sagrado"], 5: ["Vínculo com a Terra"], 11: ["Temperado pelo Clima"], 20: ["Eixo de Pedras"] },
+    inovador: { 1: ["Do Bom e do Melhor", "Sequência Especial"], 2: ["Bombardeio Sequencial"], 3: ["Acrobacia Defensiva"], 4: ["Domínio Excêntrico"], 7: ["Técnica Revolucionária"], 20: ["Estilo Único"] },
+    "machado de pedra": { 1: ["Fúria", "Grunhidos", "Machado de Pedra", "Tanga de Peles"], 2: ["Fúria Primitiva"], 3: ["Instinto Selvagem"],
+        5: ["Resiliência Primal"], 20: ["Fúria Rústica"] },
+    miragem: { 1: ["Dança da Areia", "Movimento Furtivo"], 3: ["Investida Acrobática"], 5: ["Cortina de Poeira"], 7: ["Guerrilheiro das Dunas"], 9: ["Mergulho Terrestre"], 20: ["Corpo de Areia"] },
+    samurai: { 1: ["Arma Ancestral", "Código do Samurai", "Grito de Kiai"], 3: ["Olhar Assustador"], 10: ["Arma Espiritual"], 20: ["Shogun"] },
+    santo: { 1: ["Abençoado", "Código do Herói", "Ladainha de Combate"], 2: ["Santo Curandeiro"], 3: ["Vaso do Espírito"], 6: ["Mártir"], 8: ["Pira Santa"], 20: ["Vingador Santificado"] },
+    seteiro: { 1: ["Caminho do Atirador", "Marca da Presa", "Tiro de Supressão"], 3: ["Evasão"], 5: ["Disparo Constritor"], 10: ["Rajada de Flechas"],
+        13: ["Evasão Aprimorada"], 15: ["Sentinela"], 20: ["Mestre do Disparo"] },
+    usurpador: { 1: ["Inimigo dos Deuses", "Magias (Usurpador)", "Usurpar"], 2: ["Canalização Falsa"], 3: ["Discrição Divina"], 4: ["Poder Capturado"], 20: ["Roubo Divino"] },
+    vassalo: { 1: ["Baluarte", "Código de Honra", "Jovem Pajem", "Suserano"], 2: ["Valete"], 3: ["Escudeiro Aprendiz"], 4: ["Guarda do Castelo"],
+        5: ["Vigilante de Estradas"], 6: ["Cavaleiro do Reino"], 7: ["Sargento do Reino"], 8: ["Capitão do Reino"], 10: ["Barão"], 11: ["Visconde"],
+        12: ["Conde"], 13: ["Marquês"], 14: ["Duque"], 15: ["Arquiduque"], 16: ["Conselheiro Real"], 17: ["Rei Mercenário"],
+        18: ["Rei"], 19: ["Alto Rei"], 20: ["Imperador"] },
+    ventanista: { 1: ["Charme", "Truques do Ofício"], 2: ["Evasão"], 3: ["Disfarce Elaborado"], 4: ["Esquiva Sobrenatural"], 7: ["Virar a Casaca"],
+        8: ["Olhos nas Costas"], 10: ["Evasão Aprimorada"], 11: ["Provocação Ousada"], 20: ["O Grande Golpe"] },
 };
 
 export const MARTIAL_CLASSES = new Set(["barbaro", "cacador", "cavaleiro", "clerigo", "guerreiro", "paladino"]);
 export const HEAVY_CLASSES = new Set(["cavaleiro", "clerigo", "guerreiro", "paladino"]);
 
-export function classPowerGroup(name: string): string {
-    const key = normalize(name);
-    return key === "magimarcialista" ? "bardo" : key === "necromante" ? "arcanista" : key;
+// Some compendia supply the class document with an empty skill list.
+const supplementalSkills: Record<string, ReturnType<typeof classSkills>> = {
+    alquimista: { fixed: ["alqu", "vont"], alternatives: [], count: 4, choices: ["conh", "cura", "dipl", "fort", "inic", "inve", "luta", "mist", "ofic", "pilo", "perc", "pont"] },
+    atleta: { fixed: ["atle", "luta"], alternatives: [], count: 4, choices: ["acro", "ades", "cava", "cura", "fort", "inic", "inti", "ofic", "perc", "pilo", "pont", "refl"] },
+    burgues: { fixed: ["dipl", "vont"], alternatives: [], count: 6, choices: ["ades", "atua", "cava", "conh", "enga", "fort", "guer", "inic", "inti", "intu", "inve", "joga", "luta", "nobr", "ofic", "perc", "pont"] },
+    duelista: { fixed: ["refl"], alternatives: [["luta", "pont"]], count: 2, choices: ["acro", "atle", "atua", "dipl", "fort", "inic", "inti", "luta", "ofic", "perc", "pilo", "pont"] },
+    ermitao: { fixed: ["sobr", "vont"], alternatives: [], count: 2, choices: ["ades", "atle", "cava", "conh", "cura", "fort", "inic", "intu", "luta", "mist", "ofic", "perc", "reli"] },
+    frade: { fixed: ["reli", "vont"], alternatives: [], count: 4, choices: ["ades", "atua", "conh", "cura", "dipl", "fort", "guer", "inic", "inti", "intu", "inve", "mist", "ofic", "perc", "nobr"] },
+    inovador: { fixed: ["acro"], alternatives: [["luta", "pont"]], count: 2, choices: ["ades", "atle", "conh", "fort", "guer", "inic", "inti", "inve", "luta", "ofic", "pont", "refl"] },
+    "machado de pedra": { fixed: ["fort", "luta"], alternatives: [], count: 2, choices: ["ades", "atle", "cava", "inic", "inti", "ofic", "perc", "pont", "sobr", "vont"] },
+    magimarcialista: { fixed: ["atua", "luta"], alternatives: [], count: 6, choices: ["acro", "atle", "cava", "conh", "dipl", "enga", "fort", "guer", "inic", "joga", "mist", "refl"] },
+    miragem: { fixed: ["refl"], alternatives: [["luta", "pont"]], count: 2, choices: ["acro", "ades", "atle", "fort", "furt", "guer", "inic", "inti", "luta", "ofic", "perc", "pont", "sobr"] },
+    mistico: { fixed: ["mist", "vont"], alternatives: [], count: 4, choices: ["acro", "atle", "conh", "cura", "dipl", "fort", "inic", "luta", "ofic", "perc", "pont", "refl"] },
+    necromante: { fixed: ["mist", "vont"], alternatives: [], count: 2, choices: ["conh", "cura", "dipl", "enga", "fort", "inic", "inti", "intu", "inve", "nobr", "ofic", "perc"] },
+    samurai: { fixed: ["luta", "vont"], alternatives: [], count: 2, choices: ["acro", "ades", "atle", "cava", "conh", "dipl", "fort", "guer", "inic", "inti", "intu", "nobr", "ofic", "perc", "pont"] },
+    santo: { fixed: ["reli", "vont"], alternatives: [], count: 2, choices: ["ades", "atle", "conh", "cura", "dipl", "fort", "guer", "inic", "intu", "luta", "ofic", "perc"] },
+    seteiro: { fixed: ["pont", "sobr"], alternatives: [], count: 6, choices: ["ades", "atle", "cava", "cura", "fort", "furt", "inic", "inve", "luta", "ofic", "perc", "refl"] },
+    treinador: { fixed: ["ades", "vont"], alternatives: [], count: 4, choices: ["atle", "cava", "dipl", "guer", "inic", "inti", "intu", "luta", "ofic", "perc", "pont", "refl", "reli", "sobr"] },
+    usurpador: { fixed: ["enga", "vont"], alternatives: [], count: 2, choices: ["atua", "conh", "cura", "dipl", "furt", "inic", "inti", "intu", "mist", "nobr", "ofic", "perc", "refl", "reli"] },
+    vassalo: { fixed: ["fort", "luta"], alternatives: [], count: 2, choices: ["ades", "atle", "cava", "dipl", "guer", "inic", "inti", "nobr", "perc", "vont"] },
+    ventanista: { fixed: ["ladi", "refl"], alternatives: [], count: 8, choices: ["acro", "atle", "atua", "cava", "conh", "dipl", "enga", "furt", "inic", "inti", "intu", "inve", "joga", "nobr", "ofic", "perc", "pilo"] },
+};
+
+export function startingClassSkills(name: string, text: string, count: number): ReturnType<typeof classSkills> {
+    return (!text.trim() ? supplementalSkills[normalize(name)] : undefined) ?? classSkills(text, count);
 }
 
-export function spellAllowance(name: string, level: number): { type: "arc" | "div"; circle: number; count: number; schools?: boolean } | undefined {
+const variantClasses: Record<string, string> = {
+    alquimista: "inventor", atleta: "lutador", burgues: "nobre", duelista: "bucaneiro", ermitao: "druida",
+    inovador: "guerreiro", "machado de pedra": "barbaro", magimarcialista: "bardo", necromante: "arcanista",
+    santo: "paladino", seteiro: "cacador", usurpador: "clerigo", vassalo: "cavaleiro", ventanista: "ladino", capanga: "ladino", cruzado: "clerigo",
+};
+
+export function classFamily(name: string): string {
+    const key = normalize(name);
+    return variantClasses[key] ?? key;
+}
+
+export function classPowerGroup(name: string): string {
+    return classFamily(name);
+}
+
+export const isPlayerClass = (name: string): boolean => normalize(name) !== "melhor amigo";
+
+export function canAdvanceClass(name: string, owned: readonly string[]): boolean {
+    const key = normalize(name);
+    return isPlayerClass(name) && (owned.some(current => normalize(current) === key) ||
+        !owned.some(current => classFamily(current) === classFamily(name)));
+}
+
+export function levelPowerGroups(name: string, level: number, path = ""): string[] | undefined {
+    if (level < 2) return [];
+    const key = normalize(name);
+    if (key === "capanga") return ["ladino"];
+    if (key === "burgues" && level === 20) return [];
+    if (key !== "vassalo") return;
+    if (level === 7) return ["cavaleiro", "guerreiro"];
+    if (level === 9) return path.includes("governante") ? ["nobre"] : ["guerreiro"];
+    return [2, 4, 6, 14, 16, 18].includes(level) ? ["cavaleiro"] : [];
+}
+
+export function spellAllowance(name: string, level: number, path = ""): {
+    type: "arc" | "div"; circle: number; count: number; schools?: boolean; bonusCircle?: number; fixedSchools?: string[];
+} | undefined {
     const caster = normalize(name);
-    if (["arcanista", "necromante", "clerigo", "frade"].includes(caster)) {
-        return { type: ["arcanista", "necromante"].includes(caster) ? "arc" : "div", circle: Math.min(5, 1 + Math.floor((level - 1) / 4)), count: level === 1 ? 3 : 1 };
+    if (["arcanista", "necromante", "clerigo", "cruzado", "frade", "usurpador"].includes(caster)) {
+        const circle = Math.min(5, 1 + Math.floor((level - 1) / 4));
+        const count = caster === "usurpador" ? 0 : level === 1 ? (path === "mago" && caster === "arcanista" ? 4 : 3)
+            : Number(!(path === "feiticeiro" && caster === "arcanista" && level % 2 === 0));
+        const mageCircle = caster === "arcanista" && path === "mago" && [5, 9, 13, 17].includes(level);
+        return { type: ["arcanista", "necromante"].includes(caster) ? "arc" : "div", circle, count, ...(mageCircle ? { bonusCircle: circle } : {}) };
     }
-    if (["bardo", "magimarcialista", "druida", "mistico"].includes(caster)) {
+    if (["bardo", "magimarcialista", "druida", "ermitao", "mistico", "ventanista"].includes(caster)) {
         const circle = level < 6 ? 1 : level < 10 ? 2 : level < 14 ? 3 : 4;
-        return { type: caster === "druida" ? "div" : "arc", circle, count: level === 1 ? 2 : level % 2 === 0 ? 1 : 0, schools: true };
+        const group = caster === "ventanista" ? { fixedSchools: ["enc", "ilu"] } : { schools: true };
+        return { type: ["druida", "ermitao"].includes(caster) ? "div" : "arc", circle, count: level === 1 ? 2 : Number(level % 2 === 0), ...group };
     }
     return undefined;
+}
+
+export function spellcastingAttribute(name: string, path = ""): Attribute {
+    const key = normalize(name);
+    if (key === "arcanista" && path === "feiticeiro" || ["bardo", "magimarcialista", "usurpador", "vassalo"].includes(key)) return "car";
+    return ["clerigo", "cruzado", "druida", "ermitao", "frade", "mistico"].includes(key) ? "sab" : "int";
 }
 
 export function resourceAfterAdvance(current: number, oldMax: number, newMax: number): number {
