@@ -395,7 +395,9 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
                 .map(option => ({ ...option, fullLabel: option.label, label: option.label.slice(0, 3) }));
             const description = rule.description || "Bônus racial de +1";
             const stacked = rule.perAttribute > 1;
-            const racialFields = stacked ? `<fieldset><legend>${escapeHtml(description)}</legend><div class="builder-grid">${options.map(option =>
+            const racialFields = stacked ? `<fieldset class="builder-choice-limit" data-allocation-limit="${rule.total}">
+                <legend>${escapeHtml(description)} <output class="builder-selection-count" aria-label="Pontos raciais distribuídos">${draft.racial.length}/${rule.total}</output></legend>
+                <div class="builder-grid">${options.map(option =>
                 select(`racial-${option.value}`, option.label, [{ value: "1", label: "+1" }, { value: "2", label: "+2" }],
                     String(draft.racial.filter(value => value === option.value).length), { placeholder: "0" })).join("")}</div></fieldset>`
                 : checklist(description, "racial", options, draft.racial, rule.total);

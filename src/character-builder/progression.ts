@@ -102,7 +102,8 @@ export async function notifyLevelUp(): Promise<void> {
     if (!candidates.length) { ui.notifications.warn("Nenhum personagem com jogador responsável pode subir de nível."); return; }
     const selections: string[] = [];
     const action = await step({ title: "Level UP!!!", confirm: "Avisar jogadores",
-        content: `<p>Escolha os personagens que vão subir um nível.</p>${checkboxes("characters", candidates.map(({actor, player}) => ({ value: actor.id, label: `${actor.name} · nível ${actor.nivel} · ${player!.name}` })), [], candidates.length)}`,
+        content: checkboxes("characters", "Personagens que vão subir de nível",
+            candidates.map(({actor, player}) => ({ value: actor.id, label: `${actor.name} · nível ${actor.nivel} · ${player!.name}` })), [], candidates.length),
         save(data) { selections.splice(0, selections.length, ...values(data, "characters")); },
         validate() { if (!selections.length) return "Selecione pelo menos um personagem."; },
     });

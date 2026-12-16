@@ -25,12 +25,17 @@ export function numberField(name: string, label: string, value: number | string,
     return `<label>${escapeHtml(label)}<input type="number" name="${escapeHtml(name)}" min="${min}" ${max == null ? "" : `max="${max}"`} step="1" value="${escapeHtml(value)}"></label>`;
 }
 
-export function checkboxes(name: string, options: Option[], checked: string[], max: number): string {
+export function checkboxes(name: string, label: string, options: Option[], checked: string[], max: number): string {
+    const available = new Set(options.map(option => option.value));
+    const selected = new Set([...new Set(checked)].filter(value => available.has(value)).slice(0, max));
     const boxes = options.map(option => {
         const fullLabel = escapeHtml(option.fullLabel);
-        return `<label${fullLabel ? ` title="${fullLabel}"` : ""}><input type="checkbox" name="${escapeHtml(name)}" value="${escapeHtml(option.value)}"${fullLabel ? ` aria-label="${fullLabel}"` : ""}${checked.includes(option.value) ? " checked" : ""}>${escapeHtml(option.label)}</label>`;
+        return `<label${fullLabel ? ` title="${fullLabel}"` : ""}><input type="checkbox" name="${escapeHtml(name)}" value="${escapeHtml(option.value)}"${fullLabel ? ` aria-label="${fullLabel}"` : ""}${selected.has(option.value) ? " checked" : ""}>${escapeHtml(option.label)}</label>`;
     });
-    return `<div class="builder-options" data-check-limit="${max}">${boxes.join("")}</div>`;
+    return `<fieldset class="builder-choice-limit" data-check-limit="${max}">
+        <legend>${escapeHtml(label)} <output class="builder-selection-count" aria-label="Opções selecionadas">${selected.size}/${max}</output></legend>
+        <div class="builder-options">${boxes.join("")}</div>
+    </fieldset>`;
 }
 
 function wireControls(root: HTMLElement): void {
@@ -43,11 +48,29 @@ function wireControls(root: HTMLElement): void {
             for (const option of result.options) option.hidden = !!option.value && (option.disabled || !option.selected && !normalize(option.text).includes(term));
         });
     }
-    for (const group of root.querySelectorAll<HTMLElement>("[data-check-limit]")) {
+    for (const group of root.querySelectorAll<HTMLFieldSetElement>("[data-check-limit]")) {
+        const boxes = [...group.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+        const counter = group.querySelector<HTMLOutputElement>("output")!;
+        const limit = Number(group.dataset.checkLimit);
         const update = () => {
-            const boxes = [...group.querySelectorAll<HTMLInputElement>("input")];
-            const reached = boxes.filter(box => box.checked).length >= Number(group.dataset.checkLimit);
-            for (const box of boxes) box.disabled = reached && !box.checked;
+            const count = boxes.filter(box => box.checked).length;
+            counter.value = `${count}/${limit}`;
+            for (const box of boxes) box.disabled = count >= limit && !box.checked;
+        };
+        group.addEventListener("change", update);
+        update();
+    }
+    for (const group of root.querySelectorAll<HTMLFieldSetElement>("[data-allocation-limit]")) {
+        const fields = [...group.querySelectorAll<HTMLSelectElement>("select")];
+        const counter = group.querySelector<HTMLOutputElement>("output")!;
+        const limit = Number(group.dataset.allocationLimit);
+        const update = () => {
+            const total = fields.reduce((sum, field) => sum + Number(field.value), 0);
+            counter.value = `${total}/${limit}`;
+            for (const field of fields) {
+                const current = Number(field.value);
+                for (const option of field.options) option.disabled = Number(option.value) > Math.max(current, current + limit - total);
+            }
         };
         group.addEventListener("change", update);
         update();

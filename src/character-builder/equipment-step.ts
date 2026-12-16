@@ -47,7 +47,7 @@ async function editUpgrades(line: EquipmentLine, current: EquipmentUpgrades, bud
             ...option, label: `${option.label} · ${tibar(upgradeCost(entry, { material: option.value, modifiers: [] }) - 30000)}`,
         })), current.material, { placeholder: "Material comum" }) : ""}
             ${included.length ? `<p>Melhoria do kit · ${escapeHtml(options.modifiers.filter(option => included.includes(option.value)).map(option => option.label).join(", "))}</p>` : ""}
-            <fieldset><legend>Melhorias</legend>${checkboxes("modifiers", optional, current.modifiers, 4 - included.length)}</fieldset>
+            ${checkboxes("modifiers", included.length ? "Melhorias adicionais" : "Melhorias", optional, current.modifiers, 4 - included.length)}
             <output data-upgrade-cost></output>`,
         setup(root) {
             const output = root.querySelector<HTMLOutputElement>("[data-upgrade-cost]")!;

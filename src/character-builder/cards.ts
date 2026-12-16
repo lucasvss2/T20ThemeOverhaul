@@ -72,7 +72,7 @@ export function cardPicker(name: string, label: string, options: CardOption[], s
         <button type="button" class="builder-card-more" aria-label="Ler mais sobre ${escapeHtml(option.label)}" aria-controls="${id}" aria-expanded="false" hidden>Ler mais</button>
     </article>`;
     const split = multiple && selection.splitBenefits;
-    const grid = (title: string, choices: string) => `<div class="builder-card-grid" role="${multiple ? "group" : "radiogroup"}" aria-label="${escapeHtml(title)}"${multiple && (!locked || split) ? ` aria-describedby="${id}-count"` : ""}>${choices}</div>`;
+    const grid = (title: string, choices: string) => `<div class="builder-card-grid" role="${multiple ? "group" : "radiogroup"}" aria-label="${escapeHtml(title)}"${multiple ? ` aria-describedby="${id}-count"` : ""}>${choices}</div>`;
     const cards = options.map((option, index) => ({ skill: option.group === "skill", html: renderCard(option, index) }));
     const lists = split ? [true, false].map(skill => {
         const choices = cards.filter(card => card.skill === skill);
@@ -81,7 +81,7 @@ export function cardPicker(name: string, label: string, options: CardOption[], s
         return `<details class="builder-gear-slot builder-benefit-section" data-benefit-section${selected.size < selection.limit ? " open" : ""}>
             <summary>${title}<span data-benefit-names></span></summary>${grid(title, choices.map(card => card.html).join(""))}</details>`;
     }).join("") : grid(label, cards.map(card => card.html).join(""));
-    const count = multiple ? `<output id="${id}-count" data-card-limit="${selection.limit}" aria-label="Benefícios selecionados"></output>` : "";
+    const count = multiple ? `<output class="builder-selection-count" id="${id}-count" data-card-limit="${selection.limit}" aria-label="Opções selecionadas">${selected.size}/${selection.limit}</output>` : "";
     const search = `<label class="builder-search">Buscar ${escapeHtml(label.toLowerCase())}<span><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" data-card-search autocomplete="off" placeholder="Nome"></span></label>`;
     const types = new Set(options.map(option => option.powerType));
     const typeFilter = types.size > Number(types.has(undefined)) ? `<label>Tipo de poder<select data-card-power-type><option value="">Todos</option>
@@ -89,7 +89,7 @@ export function cardPicker(name: string, label: string, options: CardOption[], s
     const order = options.some(option => option.stats) ? `<label>Ordenar por<select data-card-sort><option value="name">Nome</option><option value="pv">Mais PV por nível</option>
         <option value="pm">Mais PM por nível</option><option value="skills">Mais perícias iniciais</option></select></label>` : "";
     return `<section class="builder-card-picker" aria-label="${escapeHtml(label)}"${locked ? " data-card-locked" : ""}>
-        ${locked ? (split ? count : "") : `<div class="builder-card-toolbar">${search}${typeFilter}${order}${count}</div>`}
+        ${locked ? count : `<div class="builder-card-toolbar">${search}${typeFilter}${order}${count}</div>`}
         ${filterRestricted ? '<label class="builder-card-filter"><input type="checkbox" data-card-hide-restricted> Ocultar poderes indisponíveis</label>' : ""}
         ${split ? `<div class="builder-benefit-lists">${lists}</div>` : lists}
         <p class="builder-muted" role="status" data-card-empty${options.length ? " hidden" : ""}>Nenhuma opção encontrada.</p>
@@ -163,7 +163,7 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
         }
         const checked = cards.filter(card => card.input.checked);
         const count = checked.length;
-        const message = sections.length ? `${count}/${limit}` : `${count} de ${limit} ${limit === 1 ? "selecionado" : "selecionados"}`;
+        const message = `${count}/${limit}`;
         if (counter.value !== message) counter.value = message;
         for (const section of sections) {
             const picked = checked.filter(card => section.contains(card.element)).map(card => card.fields[0].textContent?.replace(/^Treino em /, ""));

@@ -742,5 +742,5 @@ export async function chooseLevel(args: {
 
 export function checklist(label: string, name: string, options: Option[], selected: string[], count: number): string {
     if (count < 1) return "";
-    return `<fieldset><legend>${escapeHtml(label)} (${count})</legend>${checkboxes(name, options, selected, count)}</fieldset>`;
+    return checkboxes(name, label, options, selected, count);
 }
