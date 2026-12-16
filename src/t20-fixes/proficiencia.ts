@@ -37,14 +37,17 @@
 import { log, warn } from "@/utils/logging";
 import { SYSTEM_ID } from "@/constants";
 import { desertorAttackBonus, isBastardSword, isDesertor } from "@/atlas/desertor";
+import { abilityProficiencies } from "@/character-builder/class-proficiencies";
 
 const PENALIDADE_ATAQUE = "-5";
 
 interface ProfItemSystem {
     proficiencia?: string;
+    empunhadura?: string;
     tipo?:         string;
     equipado?:     unknown;
     equipado2?:    { slot?: number };
+    upgrades?: Record<string, unknown>;
 }
 interface ProfItem {
     type?:   string;
@@ -52,6 +55,7 @@ interface ProfItem {
     system?: ProfItemSystem;
     actor?:  ProfActor | null;
     _stats?: { compendiumSource?: string | null };
+    uuid?: string;
 }
 interface ProfActor {
     type?: string;
@@ -82,14 +86,31 @@ function toSet(v: string[] | string | undefined): Set<string> {
 
 /** Proficiências de arma do ator (simples/marcial/exotica/fogo). */
 export function getActorWeaponProfs(actor: ProfActor | null | undefined): Set<string> {
-    return toSet(actor?.system?.tracos?.profArmas?.value);
+    const profs = toSet(actor?.system?.tracos?.profArmas?.value);
+    for (const type of abilityProficiencies(ownedPowers(actor)).weapons) profs.add(type);
+    return profs;
 }
 
 /** Proficiências de armadura do ator (lev/pes/esc). */
 export function getActorArmorProfs(actor: ProfActor | null | undefined): Set<string> {
     const profs = toSet(actor?.system?.tracos?.profArmaduras?.value);
     if (actor?.items?.contents.some(isDesertor)) profs.add("esc");
+    for (const type of abilityProficiencies(ownedPowers(actor)).armor) profs.add(type);
     return profs;
+}
+
+function ownedPowers(actor: ProfActor | null | undefined): string[] {
+    return (actor?.items?.contents ?? []).filter(item => item.type === "poder").map(item => item.name ?? "");
+}
+
+function isInnovator(actor: ProfActor): boolean {
+    return actor.items?.contents.some(item => item.type === "classe" && normalizeName(item.name ?? "") === "inovador"
+        || item.type === "poder" && normalizeName(item.name ?? "") === "do bom e do melhor") ?? false;
+}
+
+function isSuperiorOrMagic(item: ProfItem): boolean {
+    return Object.values(item.system?.upgrades ?? {}).some(Boolean)
+        || [item._stats?.compendiumSource, item.uuid].some(uuid => uuid?.startsWith("Compendium.tormenta20.equipamentos-magicos."));
 }
 
 /** Ataque desarmado ou arma natural? (proficiência universal de toda criatura). */
@@ -130,10 +151,11 @@ export function customGrantsWeaponProficiency(
     weaponNameNorm: string,
 ): boolean {
     if (!custom || !weaponNameNorm) return false;
+    const baseName = (name: string) => normalizeName(name).replace(/\s+\(.+\)$/, "");
     return custom.split(/[;,]/)
-        .map((s) => normalizeName(s))
+        .map(baseName)
         .filter(Boolean)
-        .some((n) => weaponNameNorm.includes(n) || n.includes(weaponNameNorm));
+        .includes(baseName(weaponNameNorm));
 }
 
 /**
@@ -148,6 +170,7 @@ export function isWeaponProficient(actor: ProfActor | null | undefined, item: Pr
     if (!actor || actor.type !== "character") return true;
     if (item.type !== "arma") return true;
     if (isUnarmedOrNatural(item)) return true;
+    if (isInnovator(actor) && !isSuperiorOrMagic(item)) return false;
     const prof = item.system?.proficiencia;
     if (!prof) return true;
     if (getActorWeaponProfs(actor).has(prof)) return true;
@@ -157,7 +180,10 @@ export function isWeaponProficient(actor: ProfActor | null | undefined, item: Pr
         return i.type === "poder" && (name === "vanguardista" || name.startsWith("tradicao de ayrelynn"));
     })) return true;
     const wname = normalizeName(item.name ?? "");
-    if (customGrantsWeaponProficiency(actor.system?.tracos?.profArmas?.custom, wname)) return true;
+    const ability = abilityProficiencies(ownedPowers(actor));
+    if (prof === "fogo" && ability.lightFirearms && ["leve", "uma"].includes(item.system?.empunhadura ?? "")) return true;
+    if (customGrantsWeaponProficiency(actor.system?.tracos?.profArmas?.custom, wname)
+        || customGrantsWeaponProficiency(ability.namedWeapons.join("; "), wname)) return true;
     const powerNames = (actor.items?.contents ?? [])
         .filter((i) => i.type === "poder")
         .map((i) => normalizeName(i.name ?? "") === "tradicao" && normalizeName(i.system?.subtipo ?? "") === "anao" ? "tradicao de heredrimm" : normalizeName(i.name ?? ""));
@@ -184,7 +210,7 @@ export function hasNonProficientArmorEquipped(actor: ProfActor | null | undefine
         const equipped = useSlots ? !!it.system?.equipado2?.slot : !!it.system?.equipado;
         if (!equipped) continue;
         const need = armorTipoToProf(it.system?.tipo);
-        if (need && !profs.has(need)) return true;
+        if (need && (!profs.has(need) || isInnovator(actor) && !isSuperiorOrMagic(it))) return true;
     }
     return false;
 }

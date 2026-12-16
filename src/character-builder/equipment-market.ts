@@ -1,6 +1,7 @@
 import type { CatalogEntry } from "./catalog";
-import { HEAVY_CLASSES, MARTIAL_CLASSES, normalize } from "./rules";
-import type { EquipmentUpgrades } from "./equipment-upgrades";
+import { normalize } from "./rules";
+import { classProficiencies } from "./class-proficiencies";
+import { emptyUpgrades, upgradeCost, type EquipmentUpgrades } from "./equipment-upgrades";
 import type { StartingMoneyRoll } from "./equipment-roll";
 import { bookPrice } from "./equipment-prices";
 
@@ -25,6 +26,7 @@ export interface EquipmentLine {
     quantity: number;
     initial: boolean;
     label?: string;
+    includedUpgrades?: EquipmentUpgrades;
 }
 
 export interface EquipmentDraft {
@@ -33,6 +35,7 @@ export interface EquipmentDraft {
     upgrades: Map<string, EquipmentUpgrades>;
     purchases: Map<string, EquipmentLine>;
     startingRoll?: StartingMoneyRoll;
+    classKit?: { owner: string; alchemy?: Record<string, number>; item?: string; modifier?: string };
 }
 
 export function emptyEquipment(): EquipmentDraft {
@@ -126,9 +129,9 @@ const originItems: Record<string, Array<string | [string, number]>> = {
 
 export function equipmentForClass(stock: CatalogEntry[], className: string, extraShield: boolean, originName: string): { slots: StartingSlot[]; defaults: EquipmentLine[] } {
     const core = stock.filter(isStartingEquipment);
-    const name = normalize(className);
     const origin = normalize(originName);
-    const heavy = HEAVY_CLASSES.has(name);
+    const proficiency = classProficiencies(className);
+    const heavy = proficiency.armor.includes("pes");
     const simple = core.filter(entry => weaponProficiency(entry) === "simples");
     const martial = core.filter(entry => weaponProficiency(entry) === "marcial");
     const armor = new Set(["armadura de couro", "couro batido", "gibao de peles", ...(heavy ? ["brunea"] : [])]);
@@ -142,11 +145,11 @@ export function equipmentForClass(stock: CatalogEntry[], className: string, extr
     };
     const slots = [
         { key: "simple", label: "Arma simples", entries: simple },
-        { key: "martial", label: "Arma marcial", entries: MARTIAL_CLASSES.has(name) ? martial : [] },
-        { key: "armor", label: "Armadura", entries: name === "arcanista" ? [] : core.filter(entry => entry.type === "equipamento" && armor.has(normalize(entry.name))) },
+        { key: "martial", label: "Arma marcial", entries: proficiency.weapons.includes("marcial") ? martial : [] },
+        { key: "armor", label: "Armadura", entries: proficiency.receivesArmor ? core.filter(entry => entry.type === "equipamento" && armor.has(normalize(entry.name))) : [] },
         { key: "origin", label: "Item da origem", entries: originChoices[origin] ?? [] },
     ].filter(slot => slot.entries.length > 0);
-    const fixed = ["Mochila", "Saco de dormir", "Traje de viajante", ...(heavy || extraShield ? ["Escudo leve"] : []), ...(originItems[origin] ?? [])];
+    const fixed = ["Mochila", "Saco de dormir", "Traje de viajante", ...(proficiency.armor.includes("esc") || extraShield ? ["Escudo leve"] : []), ...(originItems[origin] ?? [])];
     const defaults = fixed.flatMap(item => {
         const [name, quantity] = typeof item === "string" ? [item, 1] : item;
         const entry = core.find(item => normalize(item.name) === normalize(name));
@@ -162,12 +165,25 @@ export function selectedKit(slots: StartingSlot[], fixed: EquipmentLine[], draft
     })];
 }
 
-export function equipmentAccount(funds: number, kit: EquipmentLine[], draft: EquipmentDraft, upgradeCost: (line: EquipmentLine) => number) {
+export function equipmentLineUpgrades(line: EquipmentLine, draft: EquipmentDraft): EquipmentUpgrades {
+    return draft.upgrades.get(line.key) ?? line.includedUpgrades ?? emptyUpgrades();
+}
+
+export function equipmentLineUpgradeCost(line: EquipmentLine, upgrades: EquipmentUpgrades): number {
+    return upgradeCost(line.entry, upgrades) - (line.includedUpgrades ? upgradeCost(line.entry, line.includedUpgrades) : 0);
+}
+
+export function kitResale(line: EquipmentLine): number {
+    return Math.round(((itemPrice(line.entry) ?? 0) + (line.includedUpgrades ? upgradeCost(line.entry, line.includedUpgrades) : 0)) * line.quantity / 2);
+}
+
+export function equipmentAccount(funds: number, kit: EquipmentLine[], draft: EquipmentDraft,
+    cost = (line: EquipmentLine) => equipmentLineUpgradeCost(line, equipmentLineUpgrades(line, draft))) {
     const kept = kit.filter(line => !draft.excluded.has(line.key));
     const sold = kit.filter(line => draft.excluded.has(line.key));
     const purchases = [...draft.purchases.values()];
-    const refund = sold.reduce((total, line) => total + Math.round((itemPrice(line.entry) ?? 0) * line.quantity / 2), 0);
-    const costs = kept.reduce((total, line) => total + upgradeCost(line) * line.quantity, 0)
-        + purchases.reduce((total, line) => total + ((itemPrice(line.entry) ?? 0) + upgradeCost(line)) * line.quantity, 0);
+    const refund = sold.reduce((total, line) => total + kitResale(line), 0);
+    const costs = kept.reduce((total, line) => total + cost(line) * line.quantity, 0)
+        + purchases.reduce((total, line) => total + ((itemPrice(line.entry) ?? 0) + cost(line)) * line.quantity, 0);
     return { kept, sold, purchases, refund, costs, balance: funds + refund - costs };
 }

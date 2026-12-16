@@ -17,6 +17,7 @@ import { LINHAGEM_DRACONICA_ELEMENT_FLAG, readLinhagemElement, syncLinhagem } fr
 import { bindSchoolMaster, bindSchoolSpecialist, ownedSpecialistSchools } from "@/especialista-em-escola";
 import { bindSpellPower, eligibleSpellPowerTargets, ownedSpellOptions, ownedSpellPowerTargets, spellPowerKind } from "@/spell-powers";
 import { actorDevotionGrants, actorDevotionKey, DEVOTION_ENERGY, DEVOTION_GRANT, devotionItemSource, devotionKey, devotionLabel, devotionRecord, validDevotionEnergy, validateDevotion } from "./devotion";
+import { abilityProficiencies, hasShieldProficiency, proficiencyUpdates, type ProficiencyTraits } from "./class-proficiencies";
 
 export const PROGRESSION_SETTING = "characterLevelRequests";
 export const LEVEL_UP_SOUND = "characterLevelUpSound";
@@ -279,6 +280,8 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
             "system.attributes.pv.value": resourceAfterAdvance(pv.current, pv.max, Number(actor.system?.attributes?.pv?.max ?? pv.max)),
             "system.attributes.pm.value": resourceAfterAdvance(pm.current, pm.max, Number(actor.system?.attributes?.pm?.max ?? pm.max)),
             [`flags.${MODULE_ID}.lastCharacterAdvance`]: request.id,
+            ...proficiencyUpdates(actor.system?.tracos as ProficiencyTraits | undefined,
+                abilityProficiencies(added.filter(item => item.type === "poder").map(item => item.name))),
             ...(changedDevotion || patron ? { "system.detalhes.divindade": devotionLabel(catalog, devotion.key) } : {}),
             ...(devotion.energy !== priorDevotion.energy ? devotion.energy ? { [`flags.${MODULE_ID}.${DEVOTION_ENERGY}`]: devotion.energy }
                 : { [`flags.${MODULE_ID}.-=${DEVOTION_ENERGY}`]: null } : {}),
@@ -358,7 +361,7 @@ async function openProgression(actor: CharacterActor, request: Request, announce
         const known = new Set((actor.items?.contents ?? []).map(item => normalize(item.name)));
         const classNames = classItems(actor).map(item => item.name);
         const flags = actor.flags?.[MODULE_ID];
-        const traits = actor.system?.tracos as { profArmaduras?: { value?: string[] } } | undefined;
+        const traits = actor.system?.tracos as ProficiencyTraits | undefined;
         const schools = { ...(flags?.[CHARACTER_SCHOOLS_FLAG] as Record<string, string[]> | undefined) };
         const decisions = flags?.[CLASS_DECISIONS_FLAG] as Record<string, ClassDecisions> | undefined;
         const spells = (actor.items?.contents ?? []).filter(item => item.type === "magia");
@@ -377,7 +380,8 @@ async function openProgression(actor: CharacterActor, request: Request, announce
             canCastArcane: actor.items?.contents.some(item => isWynllaSpellChoice(item, classNames)),
             schools, decisions, onSave: choice => writeDraft(request, choice),
             powerAccess: { almaLivre: readAlmaLivre(flags?.[ALMA_LIVRE_FLAG]),
-                shieldProficiency: traits?.profArmaduras?.value?.includes("esc"), canCast: spells.length > 0,
+                shieldProficiency: hasShieldProficiency(traits, (actor.items?.contents ?? []).filter(item => item.type === "poder").map(item => item.name)),
+                canCast: spells.length > 0,
                 specialistSchools: ownedSpecialistSchools(actor) },
             koboldTalentTiers: koboldTiers(actor),
             attributeIncreases: actorAttributeIncreases(actor, request.level).history,

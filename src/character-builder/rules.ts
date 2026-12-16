@@ -152,9 +152,6 @@ export const CLASS_ABILITIES: Record<string, Record<number, string[]>> = {
         8: ["Olhos nas Costas"], 10: ["Evasão Aprimorada"], 11: ["Provocação Ousada"], 20: ["O Grande Golpe"] },
 };
 
-export const MARTIAL_CLASSES = new Set(["barbaro", "cacador", "cavaleiro", "clerigo", "guerreiro", "paladino"]);
-export const HEAVY_CLASSES = new Set(["cavaleiro", "clerigo", "guerreiro", "paladino"]);
-
 // Some compendia supply the class document with an empty skill list.
 const supplementalSkills: Record<string, ReturnType<typeof classSkills>> = {
     alquimista: { fixed: ["alqu", "vont"], alternatives: [], count: 4, choices: ["conh", "cura", "dipl", "fort", "inic", "inve", "luta", "mist", "ofic", "pilo", "perc", "pont"] },

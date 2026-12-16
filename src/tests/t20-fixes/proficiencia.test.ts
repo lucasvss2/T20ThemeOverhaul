@@ -91,6 +91,19 @@ describe("isWeaponProficient — custom e overrides por poder", () => {
         expect(isWeaponProficient(withCustom("Katana; Chicote"), weapon("exotica", "Katana"))).toBe(true);
         expect(isWeaponProficient(withCustom("Katana"), weapon("exotica", "Chicote"))).toBe(false);
     });
+    it("distingue Lança de Lança montada e aceita a arma específica com descrição complementar", () => {
+        const actor = withCustom("Lança; Katana");
+        actor!.system!.tracos!.profArmas!.value = [];
+        expect(isWeaponProficient(actor, weapon("simples", "Lança"))).toBe(true);
+        expect(isWeaponProficient(actor, weapon("marcial", "Lança montada"))).toBe(false);
+        expect(isWeaponProficient(actor, weapon("exotica", "Katana (Arma Ancestral)"))).toBe(true);
+    });
+    it("exige uma arma superior ou mágica para o Inovador usar a proficiência da categoria", () => {
+        const actor = withCustom("", ["Do Bom e do Melhor"]);
+        const blade = weapon("marcial");
+        expect(isWeaponProficient(actor, blade)).toBe(false);
+        expect(isWeaponProficient(actor, { ...blade, system: { ...blade.system, upgrades: { melhoria1: "accurate" } } })).toBe(true);
+    });
     it("Arquearia Élfica → qualquer arco vira proficiente (caso Lancry)", () => {
         const lancry = withCustom("", ["Arquearia Élfica"]);
         expect(isWeaponProficient(lancry, weapon("exotica", "Arco de Guerra"))).toBe(true);

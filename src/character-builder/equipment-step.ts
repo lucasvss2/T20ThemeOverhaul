@@ -2,8 +2,8 @@ import type { CatalogEntry } from "./catalog";
 import { cardPicker, entryCard, wireCardPickers } from "./cards";
 import { entryOptions, value, values } from "./choices";
 import { checkboxes, escapeHtml, select, step } from "./dialog";
-import { equipmentAccount, equipmentCategory, equipmentSummary, itemPrice, selectedKit, sourceBook, startingFunds, tibar, type EquipmentDraft, type EquipmentLine, type StartingSlot } from "./equipment-market";
-import { emptyUpgrades, upgradeConflict, upgradeCost, upgradeOptions, type EquipmentUpgrades } from "./equipment-upgrades";
+import { equipmentAccount, equipmentCategory, equipmentLineUpgradeCost, equipmentLineUpgrades, equipmentSummary, itemPrice, kitResale, selectedKit, sourceBook, startingFunds, tibar, type EquipmentDraft, type EquipmentLine, type StartingSlot } from "./equipment-market";
+import { upgradeConflict, upgradeCost, upgradeOptions, type EquipmentUpgrades } from "./equipment-upgrades";
 import { onStartingMoneyReset, pendingStartingMoneyRoll, rollStartingMoney } from "./equipment-roll";
 import { normalize } from "./rules";
 
@@ -37,27 +37,30 @@ export function startingEquipmentStep(slots: StartingSlot[], defaults: Equipment
 async function editUpgrades(line: EquipmentLine, current: EquipmentUpgrades, budget: number): Promise<EquipmentUpgrades | undefined> {
     const { entry, quantity } = line;
     const options = upgradeOptions(entry);
-    const read = (data: FormData) => ({ modifiers: values(data, "modifiers"), material: value(data, "material") });
+    const included = line.includedUpgrades?.modifiers ?? [];
+    const optional = options.modifiers.filter(option => !included.includes(option.value));
+    const read = (data: FormData) => ({ modifiers: [...included, ...values(data, "modifiers")], material: value(data, "material") });
+    const cost = (upgrades: EquipmentUpgrades) => equipmentLineUpgradeCost(line, upgrades) * quantity;
     let next = current;
     const result = await step({ title: `Melhorias · ${line.label ?? entry.name}`, confirm: "Aplicar melhorias",
         content: `${options.materials.length ? select("material", "Material especial", options.materials.map(option => ({
             ...option, label: `${option.label} · ${tibar(upgradeCost(entry, { material: option.value, modifiers: [] }) - 30000)}`,
         })), current.material, { placeholder: "Material comum" }) : ""}
-            <fieldset><legend>Melhorias</legend>${checkboxes("modifiers", options.modifiers, current.modifiers, 4)}</fieldset>
+            ${included.length ? `<p>Melhoria do kit · ${escapeHtml(options.modifiers.filter(option => included.includes(option.value)).map(option => option.label).join(", "))}</p>` : ""}
+            <fieldset><legend>Melhorias</legend>${checkboxes("modifiers", optional, current.modifiers, 4 - included.length)}</fieldset>
             <output data-upgrade-cost></output>`,
         setup(root) {
             const output = root.querySelector<HTMLOutputElement>("[data-upgrade-cost]")!;
             const form = root.querySelector("form")!;
             const render = () => {
                 const upgrades = read(new FormData(form));
-                const cost = upgradeCost(entry, upgrades) * quantity;
-                output.value = upgradeConflict(upgrades) ?? `Melhorias ${tibar(cost)} · Disponível ${tibar(budget)}`;
+                output.value = upgradeConflict(upgrades) ?? `Melhorias ${tibar(cost(upgrades))} · Disponível ${tibar(budget)}`;
             };
             root.addEventListener("change", render);
             render();
         },
         save(data) { next = read(data); },
-        validate() { return upgradeConflict(next) ?? (upgradeCost(entry, next) * quantity > budget ? "Saldo insuficiente para essas melhorias." : undefined); },
+        validate() { return upgradeConflict(next) ?? (cost(next) > budget ? "Saldo insuficiente para essas melhorias." : undefined); },
     });
     if (result === "next") return next;
 }
@@ -69,8 +72,8 @@ export function marketStep(stock: CatalogEntry[], slots: StartingSlot[], default
     const awaitingRoll = () => level === 1 && !draft.startingRoll;
     const funds = () => startingFunds(level, draft.startingRoll?.total ?? 0, multiplier);
     const kit = selectedKit(slots, defaults, draft);
-    const cost = (line: EquipmentLine) => upgradeCost(line.entry, draft.upgrades.get(line.key) ?? emptyUpgrades());
-    const account = () => equipmentAccount(funds(), kit, draft, cost);
+    const cost = (line: EquipmentLine) => equipmentLineUpgradeCost(line, equipmentLineUpgrades(line, draft));
+    const account = () => equipmentAccount(funds(), kit, draft);
     const categories = [...new Set(stock.map(equipmentCategory))].sort((a, b) => a.localeCompare(b, "pt-BR"));
     const sources = [...new Set(stock.map(sourceBook))].filter(Boolean).sort((a, b) => a.localeCompare(b, "pt-BR"));
     const indexed = stock.map(entry => ({ entry, search: normalize(`${entry.name} ${entry.source}`), category: equipmentCategory(entry), source: sourceBook(entry), price: itemPrice(entry) }));
@@ -123,7 +126,7 @@ export function marketStep(stock: CatalogEntry[], slots: StartingSlot[], default
                     const name = line.label ?? entry.name;
                     const removed = draft.excluded.has(key);
                     const price = (itemPrice(entry) ?? 0) * quantity;
-                    const refund = Math.round(price / 2);
+                    const refund = kitResale(line);
                     const button = removed ? `Repor · ${tibar(refund)}` : initial ? `Vender · ${tibar(refund)}` : "Remover";
                     const available = upgradeOptions(entry);
                     const canUpgrade = !removed && (available.modifiers.length || available.materials.length);
@@ -212,7 +215,7 @@ export function marketStep(stock: CatalogEntry[], slots: StartingSlot[], default
                     if (!line) return;
                     editing = true;
                     try {
-                        const next = await editUpgrades(line, draft.upgrades.get(line.key) ?? emptyUpgrades(), account().balance + cost(line) * line.quantity);
+                        const next = await editUpgrades(line, equipmentLineUpgrades(line, draft), account().balance + cost(line) * line.quantity);
                         if (next) { draft.upgrades.set(line.key, next); updateWallet(); }
                     } finally {
                         editing = false;

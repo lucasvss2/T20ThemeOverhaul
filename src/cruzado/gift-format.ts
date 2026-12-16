@@ -3,7 +3,7 @@ import { GUARD_KEY, isMeleeGuardWeapon, type GuardItem } from "@/guarda/format";
 export const GIFT_CONFIG = "presenteConfig";
 export const SUMMONED_GIFT = "presenteTemporario";
 export const GIFT_LEVELS = [1, 5, 8, 9, 11, 14, 18] as const;
-export interface GiftClassActor { items?: Iterable<{ type?: string; name?: string; system?: { niveis?: number } }> }
+export interface GiftClassActor { items?: Iterable<{ type?: string; name?: string; system?: { niveis?: number; inicial?: boolean } }> }
 export function cruzadoLevel(actor?: GiftClassActor | null): number {
     return Math.max(0, ...[...(actor?.items ?? [])].filter(i => i.type === "classe" && i.name?.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim() === "cruzado").map(i => Number(i.system?.niveis) || 0));
 }

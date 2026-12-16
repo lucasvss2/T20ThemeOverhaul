@@ -6,7 +6,8 @@ import { canCastArcaneClass, isWynllaPower, isWynllaSpellChoice, WYNLLA_ORIGINS,
 import { T20_SKILLS } from "@/hidden-test/skills";
 import { warn } from "@/utils/logging";
 import { CharacterCatalog, CUSTOM_ORIGIN, type CatalogEntry, type ItemSource } from "./catalog";
-import { ageBand, ageSummary, ATTRIBUTE_KEYS, ATTRIBUTES, classPowerGroup, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, spellcastingAttribute, startingClassSkills, zeroAttributes, type Attribute } from "./rules";
+import { ageBand, ageSummary, ATTRIBUTE_KEYS, ATTRIBUTES, classPowerGroup, MAX_LEVEL, normalize, spellAllowance, spellcastingAttribute, startingClassSkills, zeroAttributes, type Attribute } from "./rules";
+import { abilityProficiencies, classProficiencies } from "./class-proficiencies";
 import { checklist, classAbilities, chooseAlmaLivreClass, chooseGrantedClassPower, chooseLevel, entryOptions, grantedClassPowerOptions, koboldTalents, learnedSpells, learnedSpellTradition, levelGrantedItems, playerClassEntries, powerCandidates, powerChoices, spellCards, spellFitsClass, value, values, type LevelChoice } from "./choices";
 import { ABANDONED_KNIGHT_ABILITIES, ALMA_LIVRE, ALMA_LIVRE_FLAG, CAVALEIRO_BANDIDO, classPowerGrant, KOBOLD_TALENTS_FLAG, type AlmaLivre } from "./class-power-access";
 import { attributeIncreaseItem, availableAttributeIncreases, isAttributeIncrease, type AttributeIncrease } from "./attribute-increase";
@@ -20,9 +21,10 @@ import { availableDevotions, chooseDevotion, chooseDevotionEnergy, chooseDevotio
 import { nimbDevotionEffect } from "@/divindades";
 import { applyAspirante, ASPIRANTE_ATTRIBUTE_FLAG, buildAspiranteAE, isAspiranteHeroiPoder } from "@/aspirante-heroi";
 import { COMPLICATION_POWER_FLAG, qualifiesForClassComplicationPower } from "./complications";
-import { emptyEquipment, equipmentAccount, equipmentForClass, isStartingEquipment, itemPrice, selectedKit, startingCoins, startingFunds, tibar, type EquipmentDraft } from "./equipment-market";
+import { emptyEquipment, equipmentAccount, equipmentForClass, equipmentLineUpgrades, isStartingEquipment, itemPrice, selectedKit, startingCoins, startingFunds, tibar, type EquipmentDraft } from "./equipment-market";
 import { marketStep, startingEquipmentStep } from "./equipment-step";
-import { applyEquipmentUpgrades, emptyUpgrades, upgradeCost } from "./equipment-upgrades";
+import { applyEquipmentUpgrades } from "./equipment-upgrades";
+import { classEquipmentLines, classEquipmentStep, configureStartingGift } from "./class-equipment";
 import { finishStartingMoneyRoll } from "./equipment-roll";
 import { CLASS_DECISIONS_FLAG, classDecisionItems, classDecisionSteps, classDecisionTraining, decisionData, EMPTY_CLASS_DECISIONS, lineageName, type ClassDecisions } from "./class-decisions";
 import { bindSpellPower, chooseSpellPowerTarget, eligibleSpellPowerTargets, spellPowerKind, type SpellPowerTarget } from "@/spell-powers";
@@ -469,6 +471,7 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
             const { slots, defaults } = equipmentKit();
             return startingEquipmentStep(slots, defaults, draft.equipment, back);
         } },
+        { show: back => classEquipmentStep(stock, klass().name, draft.equipment, back) },
         { show: back => {
             const { slots, defaults } = equipmentKit();
             return marketStep(stock, slots, defaults, draft.equipment, draft.base + (band()?.levels ?? 0), settings.startingMoneyMultiplier, back);
@@ -623,8 +626,10 @@ export async function openCharacterCreator(): Promise<void> {
     const draft = initialDraft(settings.attributeMethod);
     const stock = catalog.list(entry => ["arma", "equipamento", "consumivel", "tesouro"].includes(entry.type));
     const equipmentKit = () => {
-        const kit = equipmentForClass(stock, catalog.entries.get(draft.initial)!.name,
+        const className = catalog.entries.get(draft.initial)!.name;
+        const kit = equipmentForClass(stock, className,
             draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!)), catalog.origins.get(draft.origin)!.name);
+        kit.defaults.push(...classEquipmentLines(stock, className, draft.equipment));
         if (draft.originPowers.some(id => normalize(catalog.entries.get(id)?.name ?? "") === "heranca")) {
             const limit = draft.originBenefits.includes(HERANCA_EXTRA) ? 200_000 : 100_000;
             const entries = stock.filter(entry => isStartingEquipment(entry) && (itemPrice(entry) ?? Infinity) <= limit);
@@ -655,7 +660,8 @@ export async function openCharacterCreator(): Promise<void> {
     const powerAccess = {
         get paladinDevotion() { return devotionPowerAccess(catalog, draft.deity).paladinDevotion; },
         get deity() { return devotionPowerAccess(catalog, draft.deity).deity; },
-        shieldProficiency: HEAVY_CLASSES.has(normalize(initial.name)) || draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!)),
+        get shieldProficiency() { return classProficiencies(initial.name).armor.includes("esc")
+            || abilityProficiencies(knownPowers()).armor.includes("esc") || draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!)); },
         get specialistSchools() { return draft.specialistSchool ? [draft.specialistSchool] : []; },
     };
     const knownPowers = () => new Set([...ids, ...draft.spellPowers.map(pick => pick.powerId)].map(id => normalize(catalog.entries.get(id)?.name ?? "")));
@@ -884,17 +890,20 @@ export async function openCharacterCreator(): Promise<void> {
     }
     const { slots, defaults } = equipmentKit();
     const funds = () => startingFunds(final, draft.equipment.startingRoll?.total ?? 0, settings.startingMoneyMultiplier);
-    const account = () => equipmentAccount(funds(), selectedKit(slots, defaults, draft.equipment), draft.equipment,
-        line => upgradeCost(line.entry, draft.equipment.upgrades.get(line.key) ?? emptyUpgrades()));
+    const account = () => equipmentAccount(funds(), selectedKit(slots, defaults, draft.equipment), draft.equipment);
     const assemble = async () => {
         const selection = account();
         const assembly = await prepareCharacter(catalog, draft, plans, [...ids], increases, band, spellTraditions, spellClasses, spellAttributes, spellSchools, classDecisions, wynllaSpell, almaLivre, koboldTalentTiers);
+        await configureStartingGift(catalog, initial.name, draft.equipment, assembly.grants);
         assembly.actorSource.system.dinheiro = startingCoins(selection.balance);
         const equipment = await Promise.all([...selection.kept, ...selection.purchases].map(async line => {
             const item = await catalog.item(line.entry.uuid);
             item._id = randomID();
             item.system.qtd = (Number(item.system.qtd) || 1) * line.quantity;
-            applyEquipmentUpgrades(item, line.entry, draft.equipment.upgrades.get(line.key) ?? emptyUpgrades());
+            if (line.label) item.name = line.label;
+            const price = itemPrice(line.entry);
+            if (price != null) item.system.preco = price / 100;
+            applyEquipmentUpgrades(item, line.entry, equipmentLineUpgrades(line, draft.equipment));
             return item;
         }));
         assembly.grants.push(...equipment);
@@ -1045,7 +1054,8 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
         grants.push(item);
     }
     const deityItem = await devotionItemSource(catalog, draft.deity, draft.devotionEnergy);
-    const className = normalize(initial.name);
+    const profile = classProficiencies(initial.name);
+    const skillsGranted = abilityProficiencies(grants.filter(item => item.type === "poder").map(item => item.name));
     const baseSize = Array.from(raceItem.system.tamanho ?? [])[0] as string | undefined;
     const sizes = ["min", "peq", "med", "gra", "eno", "col"];
     const size = sizes[Math.max(0, sizes.indexOf(baseSize ?? "med") - Number(!!band?.smaller))] ?? "med";
@@ -1066,8 +1076,9 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
         system: { detalhes: { raca: race.name, origem: origin.name, divindade: devotionLabel(catalog, draft.deity) },
             atributos: Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, { base: draft.traits[key] + (band?.attributes?.[key] ?? 0) + (increases[key] ?? 0), racial: Number(race.system.atributos?.[key] ?? 0) + Number(draft.racial.includes(key)) }])),
             ...(draft.specialOrigin?.origin === "espiao" ? { pericias: { [draft.specialOrigin.picks[0]]: { atributo: "car" } } } : {}),
-            tracos: { tamanho: size, profArmas: { value: MARTIAL_CLASSES.has(className) ? ["simples", "marcial"] : ["simples"], ...(deserter ? { custom: "Espada bastarda" } : {}) },
-                profArmaduras: { value: [...new Set([...(HEAVY_CLASSES.has(className) ? ["lev", "pes", "esc"] : ["arcanista", "lutador"].includes(className) ? [] : ["lev"]), ...(deserter ? ["esc"] : [])])] } },
+            tracos: { tamanho: size, profArmas: { value: [...new Set([...profile.weapons, ...skillsGranted.weapons])],
+                custom: [...new Set([...profile.namedWeapons, ...skillsGranted.namedWeapons, ...(deserter ? ["Espada bastarda"] : [])])].join("; ") },
+                profArmaduras: { value: [...new Set([...profile.armor, ...skillsGranted.armor, ...(deserter ? ["esc"] : [])])] } },
         }, items: [raceItem, ...classes], effects: ageEffect(band),
     };
     return { actorSource, grants, deityItem };

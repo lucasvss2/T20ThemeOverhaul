@@ -1,7 +1,8 @@
 import { named } from "@/ataque-furtivo/format";
+import { initialClass } from "@/character-builder/class-proficiencies";
 
 interface ProficiencyActor {
-    items?: { contents?: Array<{ type?: string; name?: string }> };
+    items?: { contents?: Array<{ type?: string; name?: string; system?: { inicial?: boolean; niveis?: number } }> };
     system?: { tracos?: {
         profArmas?: { value?: string[] | string };
         profArmaduras?: { value?: string[] | string };
@@ -11,7 +12,7 @@ interface ProficiencyActor {
 
 /** Concede as proficiências sem substituir escolhas de outras classes/origens. */
 export function capangaProficiencyUpdate(actor: ProficiencyActor): Record<string, string[]> {
-    if (!actor.items?.contents?.some(i => i.type === "classe" && named(i.name, "capanga"))) return {};
+    if (!named(initialClass(actor.items?.contents ?? [])?.name, "capanga")) return {};
     const changes: Record<string, string[]> = {};
     for (const [field, grant] of [["profArmas", "simples"], ["profArmaduras", "lev"]] as const) {
         const current = actor.system?.tracos?.[field]?.value;
