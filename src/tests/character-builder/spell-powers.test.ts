@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { selectedDiscounts } from "@/_shared/spell-upgrade-discounts";
+import { halfSpellCost, spellCatalyst } from "@/_shared/spell-cost-rules";
 import { bindSpellPower, eligibleSpellPowerTargets, spellSpecializationBonus, type SpellPowerTarget } from "@/spell-powers";
 
 const spells = [
@@ -60,5 +61,21 @@ describe("vínculos de Foco e Especialização em Magia", () => {
         expect(selectedDiscounts(4, 3, [master, wynlla])).toEqual([master, wynlla]);
         expect(selectedDiscounts(2, 1, [master, wynlla]).reduce((total, entry) => total + entry.amount, 0)).toBe(1);
         expect(selectedDiscounts(1, 0, [master, wynlla])).toEqual([]);
+    });
+});
+
+describe("regras de custo de Alta Arcana e catalisadores", () => {
+    it("reduz o custo final à metade, com arredondamento para baixo e mínimo de 1 PM", () => {
+        expect([0, 1, 2, 3, 5, 6].map(halfSpellCost)).toEqual([0, 1, 1, 1, 2, 3]);
+    });
+
+    it("reconhece os nomes dos efeitos de desconto dos catalisadores e suas escolas", () => {
+        expect(spellCatalyst("Pó de Cristal: diminui o custo de magias de encantamento em -1 PM."))
+            .toEqual({ school: "enc", discount: true });
+        expect(spellCatalyst("Pó de Giz")).toEqual({ school: "con", discount: true });
+        expect(spellCatalyst("Seixo de Âmbar")).toEqual({ school: "tra", discount: true });
+        expect(spellCatalyst("Saco de Sal: aumenta a CD")).toEqual({ school: "abj" });
+        expect(spellCatalyst("Baga-de-Fogo: adiciona dano")).toEqual({});
+        expect(spellCatalyst("Redução de PM da ficha")).toBeUndefined();
     });
 });

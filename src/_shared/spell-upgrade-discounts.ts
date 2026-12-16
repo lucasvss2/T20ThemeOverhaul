@@ -1,10 +1,14 @@
 import { warn } from "@/utils/logging";
+import { MODULE_ID } from "@/constants";
 import { normalize } from "@/character-builder/rules";
+import { isArcaneSpell, type WynllaActor } from "@/atlas/wynlla-rules";
+import { halfSpellCost, spellCatalyst } from "./spell-cost-rules";
 
 interface UpgradeEffect {
     id?: string;
     name?: string;
     disabled?: boolean;
+    changes?: readonly { key: string; value: unknown }[];
     getFlag(scope: string, key: string): unknown;
 }
 
@@ -103,7 +107,8 @@ function nativeDiscounts(costs: readonly UseCost[]): NativeAllowance[] {
         if (amount <= 0) return [];
         const label = String(native.description ?? "");
         const name = normalize(label);
-        const accumulation = /^(foco em magia|bravado magimarcial|adepto mestre)\b|cumulativ[oa] com outras reducoes/.test(name) ? "cumulative" : "highest";
+        const cumulative = spellCatalyst(label)?.discount || /^(foco em magia|bravado magimarcial|adepto mestre)\b|cumulativ[oa] com outras reducoes/.test(name);
+        const accumulation = cumulative ? "cumulative" : "highest";
         return [{ label, amount, scope: "spell", accumulation, native }];
     });
 }
@@ -139,14 +144,53 @@ function applyDiscount(item: UpgradeSpell, costs: UseCost[]): void {
     }
 }
 
+const isAltaArcana = (name: string) => normalize(name) === "alta arcana";
+
+function altaArcanaApplies(item: UpgradeSpell): boolean {
+    const actor = item.actor as WynllaActor | undefined;
+    const items = actor?.items?.contents ?? [];
+    if (!items.some(entry => entry.type === "poder" && isAltaArcana(entry.name ?? ""))) return false;
+    if (item.flags?.[MODULE_ID]?.builderSpellClass === "ventanista") return false;
+    return isArcaneSpell(item, items.filter(entry => entry.type === "classe").map(entry => entry.name ?? ""));
+}
+
+function availableCatalyst(name: string, item: UpgradeSpell): boolean {
+    const school = spellCatalyst(name)?.school;
+    return !school || school === item.system?.escola;
+}
+
+const upgradeInputs = (form: HTMLElement) => [...form.querySelectorAll<HTMLInputElement>(".aprimoramentos-list li input:not([type=hidden])")];
+const upgradeName = (input: HTMLInputElement) => input.closest("li")?.querySelector(".item-name")?.textContent?.trim() ?? "";
+
+function syncCatalystChoices(form: HTMLElement, item: UpgradeSpell, preferred?: HTMLInputElement): boolean {
+    const inputs = upgradeInputs(form);
+    const legacy = inputs.filter(input => isAltaArcana(upgradeName(input)));
+    for (const input of legacy) {
+        input.checked = false;
+        input.disabled = true;
+        input.closest("li")!.hidden = true;
+    }
+    const catalysts = inputs.filter(input => spellCatalyst(upgradeName(input)));
+    const eligible = catalysts.filter(input => availableCatalyst(upgradeName(input), item));
+    const choice = preferred?.checked && eligible.includes(preferred) ? preferred : eligible.find(input => input.checked);
+    for (const input of catalysts) {
+        const allowed = eligible.includes(input);
+        input.disabled = !allowed;
+        input.checked = input === choice;
+        input.closest("li")!.hidden = !allowed;
+    }
+    return catalysts.length > 0 || legacy.length > 0;
+}
+
 function selectedUpgrades(form: HTMLElement): { costs: UseCost[]; cantrip: boolean } {
     const costs: UseCost[] = [];
     let cantrip = false;
-    for (const input of form.querySelectorAll<HTMLInputElement>(".aprimoramentos-list li input:not([type=hidden])")) {
+    for (const input of upgradeInputs(form)) {
+        if (input.disabled) continue;
         const amount = input.type === "checkbox" ? Number(input.checked) : positiveCost(input.value);
         if (!amount) continue;
         const unit = input.closest("div")?.querySelector<HTMLInputElement>('input[type="hidden"][name$=".custo"]');
-        costs.push({ description: input.closest("li")?.querySelector(".item-name")?.textContent?.trim(), cost: amount * numericCost(unit?.value) });
+        costs.push({ description: upgradeName(input), cost: amount * numericCost(unit?.value) });
         cantrip ||= unit?.value === "Truque";
     }
     return { costs, cantrip };
@@ -159,16 +203,22 @@ interface UseDialog {
     _onInputChange(html: JQuery | HTMLElement): unknown;
 }
 
-function displayDiscount(app: UseDialog): void {
+function dialogForm(app: UseDialog) {
     const root = app.element instanceof HTMLElement ? app.element : app.element?.[0];
-    const form = root?.querySelector("form");
+    return root?.querySelector("form");
+}
+
+function displayDiscount(app: UseDialog): void {
+    const form = dialogForm(app);
     const total = form?.querySelector<HTMLInputElement>(".total-cost .cost");
     if (!form || !total || app.item.type !== "magia") return;
+    const managedEffects = syncCatalystChoices(form, app.item);
+    const half = altaArcanaApplies(app.item);
     const { costs, cantrip } = selectedUpgrades(form);
     const native = nativeDiscounts(costs);
     const allowances = [...native, ...actorReduction(app.item), ...available(app.item)];
     let note = displayNotes.get(form);
-    if (!allowances.length) {
+    if (!allowances.length && !half && !managedEffects) {
         if (note) note.hidden = true;
         return;
     }
@@ -183,12 +233,17 @@ function displayDiscount(app: UseDialog): void {
     const before = cantrip ? 0 : positiveCost(app.item.system?.ativacao?.custo) + cost;
     const selected = selectedDiscounts(before, cost, allowances);
     const reduction = sumDiscounts(selected);
-    total.value = String(before ? before - reduction + Math.max(0, spellManaAdjustment(app.item)) : 0);
-    note.hidden = !reduction;
-    note.textContent = selected.map(allowance => {
+    const after = before ? before - reduction + Math.max(0, spellManaAdjustment(app.item)) : 0;
+    const final = half ? halfSpellCost(after) : after;
+    total.value = String(final);
+    const labels = selected.map(allowance => {
         const amount = allowance.scope === "upgradeMana" ? `${allowance.amount} PM em aprimoramentos` : `−${allowance.amount} PM`;
-        return allowance.label ? `${allowance.label} · ${amount}` : amount;
-    }).join(" · ");
+        const label = spellCatalyst(allowance.label) ? allowance.label.split(":", 1)[0].trim() : allowance.label;
+        return label ? `${label} · ${amount}` : amount;
+    });
+    if (half && final < after) labels.push(`Alta Arcana · −${after - final} PM`);
+    note.hidden = !labels.length;
+    note.textContent = labels.join(" · ");
 }
 
 function updateDiscountPreview(app: UseDialog): void {
@@ -199,16 +254,37 @@ interface ItemPrototype {
     roll(this: UpgradeSpell, options?: { configureDialog?: boolean }, ...args: unknown[]): unknown;
     clone(this: UpgradeSpell, ...args: unknown[]): UpgradeSpell;
     prepareFinalAttributes(this: UpgradeSpell, ...args: unknown[]): unknown;
-    displayCard?(this: UpgradeSpell, args?: { options?: { onUseEffects?: UseCost[] } }): unknown;
+    displayCard?(this: UpgradeSpell, args?: { options?: { onUseEffects?: UseCost[]; halfCost?: boolean; truque?: boolean } }): unknown;
+    _getUsageUpdates?(this: UpgradeSpell, args: { consumeMana?: number | boolean }): { manaUpdate: { value?: number } } | false;
 }
 
 function patchCasting(): void {
     const proto = (CONFIG as unknown as { Item?: { documentClass?: { prototype: ItemPrototype } } }).Item?.documentClass?.prototype;
     if (!proto?.roll || !proto.clone || !proto.prepareFinalAttributes) return;
-    const { roll, clone, prepareFinalAttributes, displayCard } = proto;
+    const { roll, clone, prepareFinalAttributes, displayCard, _getUsageUpdates } = proto;
+    const validEffects = Object.getOwnPropertyDescriptor(proto, "validOnUseEffects");
+    if (validEffects?.configurable && validEffects.get) Object.defineProperty(proto, "validOnUseEffects", {
+        ...validEffects,
+        get(this: UpgradeSpell) {
+            const effects = validEffects.get!.call(this) as UpgradeEffect[];
+            if (this.type !== "magia") return effects;
+            let selected = false;
+            const quick = castClones.get(this)?.quick;
+            return effects.filter(effect => {
+                const name = effect.name ?? "";
+                if (isAltaArcana(name) && effect.changes?.some(change => change.key === "custo" && change.value === "/2")) return false;
+                if (!spellCatalyst(name)) return true;
+                if (!availableCatalyst(name, this)) return false;
+                if (!quick) return true;
+                if (effect.disabled || selected || !effect.getFlag("tormenta20", "spell") && !effect.getFlag("tormenta20", "self")) return false;
+                selected = true;
+                return true;
+            });
+        },
+    });
     proto.roll = function (options, ...args) {
+        if (this.type !== "magia") return roll.call(this, options, ...args);
         const allowances = available(this);
-        if (!allowances.length && !(this.type === "magia" && options?.configureDialog === false)) return roll.call(this, options, ...args);
         // O clone da conjuração é criado antes do primeiro await e pode perder o ID da magia conhecida.
         preparingCast.set(this, { allowances, quick: options?.configureDialog === false, spellId: this.id });
         try { return roll.call(this, options, ...args); }
@@ -227,9 +303,10 @@ function patchCasting(): void {
         // applyOnUseEffects chama este método depois de somar os efeitos ativos.
         const cast = castClones.get(this);
         if (cast?.quick) {
-            cast.quick = false;
-            const costs = (this.validOnUseEffects ?? []).filter(effect => !effect.disabled)
+            const costs = (this.validOnUseEffects ?? []).filter(effect => !effect.disabled
+                && (effect.getFlag("tormenta20", "spell") || effect.getFlag("tormenta20", "self")))
                 .map(effect => ({ description: effect.name, cost: effect.getFlag("tormenta20", "custo") }));
+            cast.quick = false;
             if (!costs.some(effect => effect.cost === "Truque")) {
                 const native = nativeDiscounts(costs);
                 applyDiscount(this, costs);
@@ -241,11 +318,35 @@ function patchCasting(): void {
         }
         return prepareFinalAttributes.apply(this, args);
     };
+    if (_getUsageUpdates) proto._getUsageUpdates = function (args) {
+        if (!args.consumeMana || !castClones.has(this) || !altaArcanaApplies(this)) return _getUsageUpdates.call(this, args);
+        const modifier = spellManaAdjustment(this);
+        const cost = halfSpellCost(Number(args.consumeMana) + modifier);
+        const adjusted = cost - modifier;
+        // O método nativo soma o modificador da ficha. Para zero, seu teste de verdade pularia a cobrança.
+        if (adjusted) return _getUsageUpdates.call(this, { ...args, consumeMana: adjusted });
+        const usage = _getUsageUpdates.call(this, { ...args, consumeMana: false });
+        if (usage && game.settings.get("tormenta20", "automaticManaSpend")) {
+            const actor = this.actor as { system: { attributes: { pm: { value: number; temp: number } } } };
+            const pm = actor.system.attributes.pm;
+            if (numericCost(pm.value) + numericCost(pm.temp) < cost) {
+                ui.notifications.warn(game.i18n.format("T20.InsufficientMana", { name: this.name }));
+                return false;
+            }
+            usage.manaUpdate.value = cost;
+        }
+        return usage;
+    };
     if (displayCard) proto.displayCard = function (args) {
         const credits = castClones.get(this)?.nativeCredits;
         for (const cost of args?.options?.onUseEffects ?? []) {
             const applied = credits?.get(String(cost.description ?? ""));
             if (applied !== undefined && numericCost(cost.cost) < 0) cost.cost = applied;
+        }
+        if (args?.options && !args.options.truque && castClones.has(this) && altaArcanaApplies(this)) {
+            const cost = numericCost(this.system?.ativacao?.custo) + spellManaAdjustment(this);
+            // O cartão nativo já divide o custo, mas precisa preservar o piso de 1 PM.
+            args.options.halfCost = cost > 1;
         }
         return displayCard.call(this, args);
     };
@@ -268,6 +369,11 @@ function install(): void {
     const listen = dlg.prototype.activateListeners;
     dlg.prototype.activateListeners = function (html) {
         listen.call(this, html);
+        const form = dialogForm(this);
+        if (form && this.item.type === "magia") form.addEventListener("click", event => {
+            const input = event.target;
+            if (input instanceof HTMLInputElement && spellCatalyst(upgradeName(input))) syncCatalystChoices(form, this.item, input);
+        }, { capture: true });
         updateDiscountPreview(this);
     };
     const inputChange = dlg.prototype._onInputChange;
