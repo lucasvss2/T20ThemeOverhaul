@@ -58,9 +58,9 @@ describe("Presente de Wynlla", () => {
         expect(wynllaAllowance(actor, divine, true)).toBe(0);
     });
 
-    it("caps cumulative discounts at the upgrade component instead of the base cost", () => {
+    it("uses only the strongest ordinary upgrade discount without reducing the base cost", () => {
         expect(upgradeDiscount(0, [1, 2])).toBe(0);
         expect(upgradeDiscount(2, [1, 2])).toBe(2);
-        expect(upgradeDiscount(6, [3, 2])).toBe(5);
+        expect(upgradeDiscount(6, [3, 2])).toBe(3);
     });
 });

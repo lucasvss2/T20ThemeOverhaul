@@ -62,7 +62,7 @@ export function setupPresenteDeWynlla(): void {
     registerUpgradeDiscount("Presente de Wynlla", item => {
         const actor = item.actor as WynllaActor | undefined;
         return wynllaAllowance(actor, item, inWynlla(actor));
-    });
+    }, { withBase: true });
     const styles = document.createElement("style");
     styles.textContent = CSS;
     document.head.append(styles);

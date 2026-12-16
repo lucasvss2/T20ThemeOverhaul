@@ -46,6 +46,15 @@ Aplique estes critérios a todo painel novo e a toda revisão visual de painel e
 - **Simetria e alinhamento.** Dê a blocos pares ou equivalentes a mesma largura visual, margens internas e distância das bordas. Alinhe rótulos e conteúdos aos mesmos eixos. Em telas estreitas, mantenha a ordem de leitura e o espaçamento ao empilhar os blocos.
 - **Verificação antes do aceite.** Confira o painel no navegador na largura normal e na menor largura suportada. Valide os eixos, espaços, quebras de linha e estados relevantes com conteúdo real, além dos critérios de contraste acima.
 
+### Aceite de automações — acumulação de efeitos
+
+Use as regras de **Acumulando Efeitos** do *Tormenta20 — Jogo do Ano*, p. 226, e as exceções expressas na descrição de cada efeito.
+
+- Some efeitos de habilidades e perícias diferentes. Para efeitos de itens, magias, parceiros e ambiente, aplique a regra de uma contribuição por fonte. Em armaduras, some armadura, escudo e um item adicional escolhido.
+- Aplique o mesmo atributo uma vez por característica. Em perícias, a habilidade que adiciona o próprio atributo-chave pode aplicá-lo uma vez além do valor básico. Limite a chance de falha a 75%.
+- Entre reduções comuns de custo em PM, aplique a maior redução elegível. Preserve o custo mínimo de 1 PM. Respeite as exceções cumulativas e o componente de custo ao qual cada redução se aplica. Trate PM concedidos para aprimoramentos como recurso restrito a esse gasto.
+- Use o nível da classe quando uma habilidade de classe se refere ao seu nível. Verifique o resultado em conjunto com outros efeitos aplicáveis, incluindo o valor exibido e o valor aplicado.
+
 ### Feature → Deploy (mandatory)
 
 **Every completed feature or fix must trigger the full deploy flow below.** There is no "push code only" — shipping code without a release means Foundry users stay on the old version.

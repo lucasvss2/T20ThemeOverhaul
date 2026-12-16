@@ -155,7 +155,7 @@ export function setupSpellPowers(): void {
     registerSpellDiscount(LABELS.focus, spell => {
         const actor = spell.actor as FoundryActor | undefined;
         return actor && spell.id && isKnownSpell(spell) && ownedSpellPowerTargets(actor).some(binding => binding.kind === "focus" && binding.spellId === spell.id) ? 1 : 0;
-    });
+    }, { cumulative: true });
     Hooks.on("createItem", (doc, options, userId) => {
         const item = doc as OwnedPower;
         if (userId === game.user?.id && !(options as { t20CharacterBuilder?: boolean } | undefined)?.t20CharacterBuilder

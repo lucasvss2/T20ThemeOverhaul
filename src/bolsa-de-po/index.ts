@@ -1,4 +1,4 @@
-import { registerUpgradeDiscount, upgradeDiscount } from "@/_shared/spell-upgrade-discounts";
+import { registerUpgradeMana, upgradeDiscount } from "@/_shared/spell-upgrade-discounts";
 import { norm } from "@/inspiracao/format";
 
 const SCHOOLS = ["enc", "ilu"];
@@ -28,5 +28,5 @@ export function hasBolsaDePo(actor: BolsaActor | null | undefined): boolean {
 }
 
 export function setupBolsaDePo(): void {
-    registerUpgradeDiscount("Bolsa de Pó", item => isEncIluSpell(item) && hasBolsaDePo(item.actor as BolsaActor | undefined) ? 2 : 0);
+    registerUpgradeMana("Bolsa de Pó", item => isEncIluSpell(item) && hasBolsaDePo(item.actor as BolsaActor | undefined) ? 2 : 0);
 }

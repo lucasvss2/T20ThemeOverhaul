@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { spellCostReduction } from "@/_shared/spell-upgrade-discounts";
+import { selectedDiscounts } from "@/_shared/spell-upgrade-discounts";
 import { bindSpellPower, eligibleSpellPowerTargets, spellSpecializationBonus, type SpellPowerTarget } from "@/spell-powers";
 
 const spells = [
@@ -32,10 +32,24 @@ describe("vínculos de Foco e Especialização em Magia", () => {
         expect(spellSpecializationBonus(actor, adaga)).toBe(0);
     });
 
-    it("reduz o custo total em 1 PM, soma descontos de aprimoramento e preserva o mínimo", () => {
-        expect(spellCostReduction(3, 0, [2], [1])).toBe(1);
-        expect(spellCostReduction(4, 3, [2], [1])).toBe(3);
-        expect(spellCostReduction(1, 0, [], [1])).toBe(0);
-        expect(spellCostReduction(0, 0, [], [1])).toBe(0);
+    it("aplica só a maior redução comum, soma Foco em Magia e preserva o mínimo", () => {
+        const master = { label: "Mestre em Escola", amount: 1, scope: "spell", accumulation: "highest" } as const;
+        const focus = { ...master, label: "Foco em Magia", accumulation: "cumulative" } as const;
+        const native = { ...master, label: "Efeito de uso", amount: 2 } as const;
+        expect(selectedDiscounts(5, 0, [master, native, focus])).toEqual([native, focus]);
+        expect(selectedDiscounts(2, 0, [master, focus])).toEqual([master]);
+        expect(selectedDiscounts(1, 0, [master, focus])).toEqual([]);
+        expect(selectedDiscounts(0, 0, [master, focus])).toEqual([]);
+    });
+
+    it("acumula o Presente de Wynlla com reduções no custo básico e limita a Bolsa de Pó aos aprimoramentos", () => {
+        const master = { label: "Mestre em Escola", amount: 1, scope: "spell", accumulation: "highest" } as const;
+        const wynlla = { label: "Presente de Wynlla", amount: 2, scope: "upgrades", accumulation: "withBase" } as const;
+        const bolsa = { label: "Bolsa de Pó", amount: 2, scope: "upgradeMana", accumulation: "highest" } as const;
+        const other = { ...wynlla, label: "Outra redução de aprimoramento", accumulation: "highest" } as const;
+        expect(selectedDiscounts(6, 3, [master, wynlla])).toEqual([master, wynlla]);
+        expect(selectedDiscounts(4, 3, [master, wynlla, other])).toEqual([wynlla]);
+        expect(selectedDiscounts(6, 3, [master, wynlla, bolsa])).toEqual([bolsa, master, { ...wynlla, amount: 1 }]);
+        expect(selectedDiscounts(5, 2, [master, wynlla, bolsa])).toEqual([bolsa, master]);
     });
 });
