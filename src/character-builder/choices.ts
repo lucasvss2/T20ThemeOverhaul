@@ -10,6 +10,7 @@ import { T20_SKILLS } from "@/hidden-test/skills";
 import { tierAboveIniciante } from "@/tradicao-perdida/format";
 import { attributeIncreaseVariant, availableAttributeIncreases, isAttributeIncrease, type AttributeIncrease } from "./attribute-increase";
 import { chooseSpecialistSchool, isSchoolSpecialist, schoolSpecialistPrerequisite, type School } from "@/especialista-em-escola";
+import { spellDisplayName } from "./spell-catalog";
 
 export const entryOptions = (entries: CatalogEntry[]): Option[] => entries.map(entry => ({ value: entry.uuid, label: entry.name, source: entry.source }));
 export const value = (data: FormData, key: string): string => String(data.get(key) ?? "");
@@ -226,9 +227,11 @@ export function spellFitsClass(entry: CatalogEntry, type: "arc" | "div", circle:
 
 export function spellCards(entries: CatalogEntry[]) {
     return entries.map(entry => {
-        const card = entryCard({ value: entry.uuid, label: entry.name, source: entry.source }, entry);
+        const label = spellDisplayName(entry.name);
+        const card = entryCard({ value: entry.uuid, label, source: entry.source }, entry);
         const school = SCHOOLS[entry.system.escola as keyof typeof SCHOOLS];
-        return { ...card, description: [[entry.system.circulo + "º círculo", school].filter(Boolean).join(" · "), card.description].filter(Boolean).join("\n\n") };
+        const name = normalize(label) === normalize(entry.name) ? entry.name : `${label} ${entry.name}`;
+        return { ...card, name, description: [[entry.system.circulo + "º círculo", school].filter(Boolean).join(" · "), card.description].filter(Boolean).join("\n\n") };
     });
 }
 

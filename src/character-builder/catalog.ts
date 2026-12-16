@@ -5,6 +5,7 @@ import { normalize } from "./rules";
 import { uniqueRaceOptions } from "./race-options";
 import { bookPrice } from "./equipment-prices";
 import { originPowers, standardOrigins, type OriginDefinition } from "./origin-rules";
+import { playerSpells } from "./spell-catalog";
 
 export interface CatalogEntry {
     uuid: string;
@@ -115,6 +116,9 @@ export class CharacterCatalog {
             if (!relevant.has(item.type) || !item.testUserPermission(game.user, "OBSERVER")) continue;
             this.entries.set(item.uuid, fromIndex({ ...item.toObject(), _id: item.id }, item.uuid, "Itens do mundo"));
         }
+        const spellEntries = [...this.entries.values()].filter(entry => entry.type === "magia");
+        for (const entry of spellEntries) this.entries.delete(entry.uuid);
+        for (const entry of playerSpells(spellEntries)) this.entries.set(entry.uuid, entry);
         this.addRuleContent();
         this.buildOrigins();
         this.buildDeities();
@@ -150,6 +154,10 @@ export class CharacterCatalog {
         if (entry.data) return structuredClone(entry.data);
         const item = await this.resolveItem(entry);
         const source = item.toObject();
+        if (entry.type === "magia") {
+            source.system.tipo = entry.category;
+            source.system.escola = entry.system.escola;
+        }
         const price = bookPrice(entry);
         if (price != null) source.system.preco = price;
         delete source._id;
