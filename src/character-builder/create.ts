@@ -8,7 +8,7 @@ import { warn } from "@/utils/logging";
 import { CharacterCatalog, CUSTOM_ORIGIN, type CatalogEntry, type ItemSource } from "./catalog";
 import { ageBand, ageSummary, ATTRIBUTE_KEYS, ATTRIBUTES, classPowerGroup, HEAVY_CLASSES, MARTIAL_CLASSES, MAX_LEVEL, normalize, spellAllowance, spellcastingAttribute, startingClassSkills, zeroAttributes, type Attribute } from "./rules";
 import { checklist, classAbilities, chooseAlmaLivreClass, chooseGrantedClassPower, chooseLevel, entryOptions, grantedClassPowerOptions, koboldTalents, learnedSpells, learnedSpellTradition, levelGrantedItems, playerClassEntries, powerCandidates, powerChoices, spellCards, spellFitsClass, value, values, type LevelChoice } from "./choices";
-import { ABANDONED_KNIGHT_ABILITIES, acceptsPaladins, ALMA_LIVRE, ALMA_LIVRE_FLAG, CAVALEIRO_BANDIDO, classPowerGrant, KOBOLD_TALENTS_FLAG, type AlmaLivre } from "./class-power-access";
+import { ABANDONED_KNIGHT_ABILITIES, ALMA_LIVRE, ALMA_LIVRE_FLAG, CAVALEIRO_BANDIDO, classPowerGrant, KOBOLD_TALENTS_FLAG, type AlmaLivre } from "./class-power-access";
 import { attributeIncreaseItem, availableAttributeIncreases, isAttributeIncrease, type AttributeIncrease } from "./attribute-increase";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
 import { raceGrants, racialAttributeChoiceCount } from "./race-options";
@@ -16,8 +16,8 @@ import { chooseAttributes, initialAttributeSelection, type AttributeMethod } fro
 import { finishCreationWithRoll } from "./attribute-rolls";
 import { escapeHtml, numberField, select, step, walk, type Option, type Step } from "./dialog";
 import { CHARACTER_SCHOOLS_FLAG, MAGIMARCIAL_SCHOOLS_FLAG } from "./spell-schools";
-import { allowsMinorDevotee, CETTE_OBLIGATIONS, isDivineClass } from "@/divindades/minor-catalog";
-import { hasClass, worshipedMinorDeity } from "@/divindades/minor-runtime";
+import { availableDevotions, chooseDevotion, chooseDevotionEnergy, chooseDevotionPowers, DEVOTION_ENERGY, DEVOTION_GRANT, devotionItemSource, devotionLabel, devotionPowerAccess, devotionRecord, validateDevotion, type DevotionEnergy } from "./devotion";
+import { nimbDevotionEffect } from "@/divindades";
 import { applyAspirante, ASPIRANTE_ATTRIBUTE_FLAG, buildAspiranteAE, isAspiranteHeroiPoder } from "@/aspirante-heroi";
 import { COMPLICATION_POWER_FLAG, qualifiesForClassComplicationPower } from "./complications";
 import { emptyEquipment, equipmentAccount, equipmentForClass, isStartingEquipment, itemPrice, selectedKit, startingCoins, startingFunds, tibar, type EquipmentDraft } from "./equipment-market";
@@ -71,7 +71,7 @@ export function creationSettings(): CreationSettings {
         startingMoneyMultiplier: multiplier >= 0 && Number.isSafeInteger(startingFunds(MAX_LEVEL, 0, multiplier)) ? multiplier : CREATION_DEFAULTS.startingMoneyMultiplier };
 }
 
-export async function embedCharacterItems(actor: CharacterActor, items: ItemSource[], options: { t20BuilderLinhagem?: boolean } = {}): Promise<void> {
+export async function embedCharacterItems(actor: CharacterActor, items: ItemSource[], options: { t20BuilderLinhagem?: boolean; t20BuilderDeity?: boolean } = {}): Promise<void> {
     if (!items.length) return;
     const legacy = (CONFIG as unknown as { ActiveEffect?: { legacyTransferral?: boolean } }).ActiveEffect?.legacyTransferral;
     const transferred = new Set<string>();
@@ -104,6 +104,7 @@ interface Draft {
     initialDecisions: ClassDecisions;
     origin: string;
     deity: string;
+    devotionEnergy?: DevotionEnergy;
     base: number;
     name: string;
     age: string;
@@ -179,14 +180,6 @@ const unique = (entries: string[]) => new Set(entries).size === entries.length;
 const isCosmopolitan = (entry: CatalogEntry | undefined) => entry?.category === "origem" && normalize(entry.name) === "cosmopolita";
 function initialClassSkills(entry: CatalogEntry) {
     return startingClassSkills(entry.name, entry.system.pericias?.inatas ?? "", Number(entry.system.pericias?.numero ?? 0));
-}
-
-function availableDevotion(catalog: CharacterCatalog, deity: string, race: string, className: string): boolean {
-    const minor = catalog.deities.get(deity)?.minor;
-    if (!minor) return true;
-    if (!allowsMinorDevotee(minor, race, className)) return false;
-    return normalize(className) !== "paladino" || !(game.actors?.contents ?? []).some(actor =>
-        hasClass(actor, "paladino") && worshipedMinorDeity(actor)?.name === minor.name);
 }
 
 function fileField(name: string, label: string, path: string): string {
@@ -294,7 +287,7 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
         const powers = names(raceGrants(entry));
         return { ...card, description: [bonuses.join(" · "), dynamic, powers && `Habilidades raciais: ${powers}.`].filter(Boolean).join("\n\n") };
     });
-    const choose = (key: "race" | "initial" | "origin" | "deity", label: string, options: CardOption[], back: boolean) => step({
+    const choose = (key: "race" | "initial" | "origin", label: string, options: CardOption[], back: boolean) => step({
         title: `Criar personagem · ${label}`, back,
         content: cardPicker(key, label, options, options.some(option => option.value === draft[key]) ? draft[key] : ""),
         setup: wireCardPickers,
@@ -318,14 +311,12 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
                 : [descriptionText(catalog.entries.get(id)?.system.description?.value), trained && `Perícias: ${trained}.`, powers && `Poderes: ${powers}.`].filter(Boolean).join("\n\n");
             return { value: id, label: entry.name, source: entry.source, description };
         }), back) },
-        { show: back => choose("deity", "Divindade", [{ value: "", label: "Sem divindade" }, ...[...catalog.deities]
-            .filter(([id]) => availableDevotion(catalog, id, race().name, klass().name))
-            .sort(([, a], [, b]) => a.name.localeCompare(b.name, "pt-BR")).map(([id, entry]) => {
-                const powers = names(entry.powers);
-                const description = [descriptionText(catalog.entries.get(entry.record ?? "")?.system.description?.value),
-                    powers && `Poderes concedidos: ${powers}.`].filter(Boolean).join("\n\n");
-                return { value: id, label: entry.name, source: entry.source, description };
-            })], back) },
+        { show: back => chooseDevotion(catalog,
+            availableDevotions(catalog, { key: "", granted: [], race: race().name, classes: [klass().name] }),
+            "Criar personagem", draft.deity, key => {
+                if (key !== draft.deity) { draft.granted = []; draft.devotionEnergy = undefined; }
+                draft.deity = key;
+            }, back) },
         { show: back => step({ title: "Criar personagem · Nível-base", back,
             content: numberField("base", "Nível-base", draft.base, 1, settings.maxBase),
             save(data) { draft.base = Number(value(data, "base")); },
@@ -446,10 +437,9 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
         almaLivreStep(originPowers, versatilePowers),
         { show: back => duploSpellStep(catalog, draft, klass().name, back) },
         { show: back => {
-            const devotion = catalog.deities.get(draft.deity);
             return specialOriginStep(catalog, origin().fixed && band()?.originLimit !== 0 ? origin().name : "",
                 benefitContext([...guaranteedTrained(), ...draft.originTrained]), draft.specialOrigin, back, choice => { draft.specialOrigin = choice; },
-                { paladinDevotion: acceptsPaladins(devotion?.name ?? "", devotion?.minor), deity: devotion?.name ?? "" });
+                devotionPowerAccess(catalog, draft.deity));
         } },
         { show: async back => {
             if (!draft.specialOrigin?.picks.some(id => isSchoolSpecialist(catalog.entries.get(id)))) return "skip";
@@ -470,7 +460,10 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
                 validate() { if (!draft.trade || trained.includes(draft.trade)) return "Escolha um ofício em que ainda não seja treinado."; },
             });
         } },
-        { show: back => deityStep(catalog, draft, klass(), back) },
+        { show: back => chooseDevotionPowers(catalog, draft.deity, [klass().name], [], draft.granted,
+            "Criar personagem", granted => { draft.granted = granted; }, back) },
+        { show: back => chooseDevotionEnergy(draft.deity, "Criar personagem", draft.devotionEnergy,
+            energy => { draft.devotionEnergy = energy; }, back) },
         almaLivreStep(() => draft.granted, specialOriginPowers),
         { show: back => {
             const { slots, defaults } = equipmentKit();
@@ -611,27 +604,6 @@ function duploSpellStep(catalog: CharacterCatalog, draft: Draft, className: stri
     });
 }
 
-function deityStep(catalog: CharacterCatalog, draft: Draft, klass: CatalogEntry, back: boolean) {
-    const deity = catalog.deities.get(draft.deity);
-    if (!deity) { draft.granted = []; return Promise.resolve("skip" as const); }
-    const faithful = isDivineClass(klass.name);
-    const count = Math.min(deity.powers.length, faithful && !deity.minor ? 2 : 1);
-    const minor = deity.minor;
-    const powers = deity.powers.map(id => catalog.entries.get(id)!).filter(Boolean);
-    const options = entryOptions(powers).map(option => entryCard(option, catalog.entries.get(option.value)));
-    return step({ title: `Criar personagem · Devoção a ${deity.name}`, back,
-        content: `${minor ? `<p>Status divino ${minor.status} · Magias divinas até o ${minor.status}º círculo · Um poder concedido</p>
-            ${faithful ? `<p>Você recebe até ${minor.status + 1} PM adicionais, limitados pelo seu nível.</p>` : ""}
-            ${normalize(minor.name) === "cette" ? `<p>${CETTE_OBLIGATIONS}</p><p>Confirme com o mestre a disponibilidade de Cette na época da campanha.</p>` : ""}` : ""}
-            ${count ? cardPicker("granted", "Poderes concedidos", options, { selected: draft.granted, limit: count }) : ""}`,
-        setup: wireCardPickers,
-        save(data) { draft.granted = values(data, "granted"); },
-        validate() {
-            if (draft.granted.length !== count) return `Escolha ${count} ${count === 1 ? "poder concedido" : "poderes concedidos"}.`;
-        },
-    });
-}
-
 function ageEffect(band: ReturnType<typeof ageBand>): Record<string, unknown>[] {
     if (!band) return [];
     const changes: Array<{ key: string; mode: number; value: string }> = [];
@@ -665,7 +637,6 @@ export async function openCharacterCreator(): Promise<void> {
     const band = settings.variedAges ? ageBand(Number(draft.age), race.name) : undefined;
     const final = draft.base + (band?.levels ?? 0);
     const initial = catalog.entries.get(draft.initial)!;
-    const deity = catalog.deities.get(draft.deity)?.minor;
     const racials = raceGrants(race);
     const plans = new Map<string, number>([[draft.initial, 1]]);
     const extraOriginItems = draft.specialOrigin && !["boticario", "espiao"].includes(draft.specialOrigin.origin)
@@ -681,10 +652,9 @@ export async function openCharacterCreator(): Promise<void> {
     const trained = new Set([...classPlan.fixed, ...classDecisionTraining(catalog, draft.initialDecisions), ...draft.classSkills, ...draft.alternatives, ...draft.extraSkills, ...draft.versatile, ...draft.originTrained]);
     if (draft.trade && trained.delete("ofic")) trained.add(draft.trade);
     if (draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!))) trained.add("guer");
-    const devotion = catalog.deities.get(draft.deity);
-    const paladinDevotion = acceptsPaladins(devotion?.name ?? "", deity);
     const powerAccess = {
-        paladinDevotion, deity: devotion?.name ?? "",
+        get paladinDevotion() { return devotionPowerAccess(catalog, draft.deity).paladinDevotion; },
+        get deity() { return devotionPowerAccess(catalog, draft.deity).deity; },
         shieldProficiency: HEAVY_CLASSES.has(normalize(initial.name)) || draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!)),
         get specialistSchools() { return draft.specialistSchool ? [draft.specialistSchool] : []; },
     };
@@ -772,6 +742,13 @@ export async function openCharacterCreator(): Promise<void> {
     const spellSchools: Record<string, string[]> = draft.initialDecisions.schools ? { [normalize(initial.name)]: draft.initialDecisions.schools } : {};
     const classDecisions: Record<string, ClassDecisions> = { [normalize(initial.name)]: draft.initialDecisions };
     const learn = (choice: LevelChoice) => {
+        if (choice.devotion) {
+            for (const id of draft.granted) if (!choice.devotion.granted.includes(id)) ids.delete(id);
+            draft.deity = choice.devotion.key;
+            draft.devotionEnergy = choice.devotion.energy;
+            draft.granted = choice.devotion.granted;
+            for (const id of draft.granted) ids.add(id);
+        }
         almaLivre = choice.almaLivre ?? almaLivre;
         if (choice.specialistSchool) draft.specialistSchool = choice.specialistSchool;
         if (choice.masterSchool) draft.masterSchool = choice.masterSchool;
@@ -813,14 +790,15 @@ export async function openCharacterCreator(): Promise<void> {
         classes: options, classCounts, level, known: knownPowers(), attrs, trained,
         title: `Criar personagem · Nível ${level} de ${final}`, lockPhysical: band?.lockPhysical,
         canCastArcane: [...spellTraditions.values()].includes("arc"),
-        schools: spellSchools, decisions: classDecisions, preselected, divineCircle: deity?.status,
+        schools: spellSchools, decisions: classDecisions, preselected, divineCircle: catalog.deities.get(draft.deity)?.minor?.status,
         powerAccess: { ...powerAccess, almaLivre, canCast: spellTraditions.size > 0 },
         koboldTalentTiers,
         attributeIncreases: draft.attributeIncreases,
         knownSpellOptions: knownSpellOptions(), spellPowerTargets: draft.spellPowers,
         requiredSpells: level === 1 ? draft.spellPowers.filter(pick => pick.kind === "focus" && !ids.has(pick.spellId)).map(pick => pick.spellId) : undefined,
         necromancy: { total: necromancy.length, necromancy: necromancy.filter(([id]) => catalog.entries.get(id)?.system.escola === "nec").length },
-        classAllowed: name => !isDivineClass(name) || availableDevotion(catalog, draft.deity, race.name, name),
+        ...(preselected ? {} : { devotion: { key: draft.deity, granted: draft.granted, energy: draft.devotionEnergy, race: race.name,
+            classes: [...classCounts.keys()].map(id => catalog.entries.get(id)!.name) } }),
         });
     };
     if (spellAllowance(initial.name, 1) || normalize(initial.name) === "arcanista") {
@@ -940,6 +918,7 @@ export async function openCharacterCreator(): Promise<void> {
                     <div><dt>Dinheiro restante</dt><dd>${tibar(account().balance)}</dd></div>
                 </dl>
                 <p>${escapeHtml([...plans].map(([id, count]) => `${catalog.entries.get(id)!.name} ${count}`).join(" · "))}</p>
+                ${draft.deity ? `<p>Devoção · ${escapeHtml(devotionLabel(catalog, draft.deity))}</p>` : ""}
                 <p>${escapeHtml([...trained].map(skillLabel).join(", "))}</p>
                 <p>${escapeHtml([...ids].map(id => catalog.entries.get(id)?.name).filter(Boolean).join(" · "))}</p>
                 ${draft.attributeIncreases.length ? `<p>${draft.attributeIncreases.map(({ attribute }) => `Aumento de Atributo (${escapeHtml(ATTRIBUTES[attribute])})`).join(" · ")}</p>` : ""}
@@ -950,10 +929,8 @@ export async function openCharacterCreator(): Promise<void> {
     if (!finished) return;
     if (!canCreateCharacter() || JSON.stringify(creationSettings()) !== JSON.stringify(settings)
         || epicDefense !== game.settings.get("tormenta20", "progressiveDefense")) throw new Error("As permissões ou regras mudaram durante a criação. Revise suas escolhas com a configuração atual.");
-    if ([...plans.keys()].some(id => {
-        const name = catalog.entries.get(id)!.name;
-        return (id === draft.initial || isDivineClass(name)) && !availableDevotion(catalog, draft.deity, race.name, name);
-    })) throw new Error("A devoção deixou de estar disponível para uma das classes escolhidas.");
+    if (!validateDevotion(catalog, { key: "", granted: [], race: race.name, classes: [...plans.keys()].map(id => catalog.entries.get(id)!.name) },
+        { key: draft.deity, granted: draft.granted, energy: draft.devotionEnergy })) throw new Error("A devoção deixou de estar disponível para uma das classes escolhidas.");
     const save = async () => {
         const persist = async () => persistCharacter(await assemble(), draft, trained);
         if (final === 1 && draft.equipment.startingRoll) await finishStartingMoneyRoll(draft.equipment.startingRoll.id, persist);
@@ -978,7 +955,6 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
     const race = catalog.entries.get(draft.race)!;
     const initial = catalog.entries.get(draft.initial)!;
     const origin = catalog.origins.get(draft.origin)!;
-    const deity = catalog.deities.get(draft.deity);
     const raceItem = await catalog.item(draft.race);
     const raceIds = new Map(raceGrants(race).map(id => [id, randomID()]));
     raceItem._id = randomID();
@@ -1011,6 +987,7 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
         const item = draft.cosmopolitanIncrease && id === draft.cosmopolitanPower
             ? await attributeIncreaseItem(catalog, draft.cosmopolitanIncrease) : await catalog.item(id);
         item._id = localId;
+        if (draft.granted.includes(id)) item.flags = { ...item.flags, [MODULE_ID]: { ...item.flags?.[MODULE_ID], [DEVOTION_GRANT]: draft.deity } };
         bindSchoolSpecialist(item, draft.specialistSchool);
         bindSchoolMaster(item, draft.masterSchool, draft.specialistSchool ? [draft.specialistSchool] : []);
         const special = draft.specialOrigin;
@@ -1067,18 +1044,7 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
         item._id = randomID();
         grants.push(item);
     }
-    const deityItem: ItemSource | undefined = deity?.record ? await catalog.item(deity.record) : deity ? {
-        name: deity.name, type: "poder", system: { tipo: "geral", subtipo: "Divindade", source: deity.source },
-    } : undefined;
-    if (deityItem && deity?.minor) {
-        const minor = deity.minor;
-        deityItem.name = minor.name;
-        deityItem.system.description = { value: `<p>Status divino ${minor.status}. Um poder concedido. Magias divinas até o ${minor.status}º círculo.</p>
-            ${normalize(minor.name) === "cette" ? `<p><strong>Obrigações e Restrições.</strong> ${CETTE_OBLIGATIONS}</p><p>Símbolo sagrado. Flecha com folhas verdes. Arma preferida. Arco longo. Canalização. Qualquer.</p>` : ""}` };
-        deityItem.flags = { ...deityItem.flags, [MODULE_ID]: { ...deityItem.flags?.[MODULE_ID],
-            divindade: { nome: minor.name, poderes: deity.powers.map(id => catalog.entries.get(id)?.name).filter(Boolean), powerUuids: deity.powers, automacao: null }, minorDeity: true,
-        } };
-    }
+    const deityItem = await devotionItemSource(catalog, draft.deity, draft.devotionEnergy);
     const className = normalize(initial.name);
     const baseSize = Array.from(raceItem.system.tamanho ?? [])[0] as string | undefined;
     const sizes = ["min", "peq", "med", "gra", "eno", "col"];
@@ -1091,12 +1057,13 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
                 ...(draft.attributeSelection.rolled ? { attributeRollId: draft.attributeSelection.rolled.id } : {}) },
             [CHARACTER_SCHOOLS_FLAG]: spellSchools,
             [CLASS_DECISIONS_FLAG]: classDecisions,
+            ...(draft.devotionEnergy ? { [DEVOTION_ENERGY]: draft.devotionEnergy } : {}),
             ...(almaLivre ? { [ALMA_LIVRE_FLAG]: almaLivre } : {}),
             ...(koboldTalentTiers ? { [KOBOLD_TALENTS_FLAG]: koboldTalentTiers } : {}),
             ...(classDecisions.arcanista?.dragonElement ? { [LINHAGEM_DRACONICA_ELEMENT_FLAG]: classDecisions.arcanista.dragonElement } : {}),
             ...(spellSchools.magimarcialista ? { [MAGIMARCIAL_SCHOOLS_FLAG]: spellSchools.magimarcialista } : {}),
         } },
-        system: { detalhes: { raca: race.name, origem: origin.name, divindade: deity?.name ?? "" },
+        system: { detalhes: { raca: race.name, origem: origin.name, divindade: devotionLabel(catalog, draft.deity) },
             atributos: Object.fromEntries(ATTRIBUTE_KEYS.map(key => [key, { base: draft.traits[key] + (band?.attributes?.[key] ?? 0) + (increases[key] ?? 0), racial: Number(race.system.atributos?.[key] ?? 0) + Number(draft.racial.includes(key)) }])),
             ...(draft.specialOrigin?.origin === "espiao" ? { pericias: { [draft.specialOrigin.picks[0]]: { atributo: "car" } } } : {}),
             tracos: { tamanho: size, profArmas: { value: MARTIAL_CLASSES.has(className) ? ["simples", "marcial"] : ["simples"], ...(deserter ? { custom: "Espada bastarda" } : {}) },
@@ -1161,7 +1128,11 @@ async function persistCharacter({ actorSource, grants, deityItem }: CharacterAss
             const aspirante = actor.items?.contents.find(isAspiranteHeroiPoder);
             if (aspirante) await applyAspirante(aspirante as Parameters<typeof applyAspirante>[0], draft.aspiranteAttribute);
         }
-        if (deityItem) await actor.createEmbeddedDocuments("Item", [{ ...deityItem }], { t20BuilderDeity: true });
+        if (deityItem) {
+            await actor.createEmbeddedDocuments("Item", [{ ...deityItem }], { t20BuilderDeity: true });
+            const patron = devotionRecord(actor);
+            if (draft.deity === "nimb" && patron) await actor.createEmbeddedDocuments("ActiveEffect", [nimbDevotionEffect(patron)]);
+        }
         actor.reset();
         const current = actor.system?.attributes;
         await actor.update({ "system.attributes.pv.value": current?.pv?.max ?? 0, "system.attributes.pm.value": current?.pm?.max ?? 0,

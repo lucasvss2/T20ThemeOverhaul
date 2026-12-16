@@ -9,14 +9,14 @@ import { checkboxes, ensureBuilderStyles, step } from "./dialog";
 import { ageBand, canAdvanceClass, MAX_LEVEL, normalize, resourceAfterAdvance, spellAllowance, spellcastingAttribute } from "./rules";
 import { embedCharacterItems, type CharacterActor } from "./create";
 import { CHARACTER_SCHOOLS_FLAG, MAGIMARCIAL_SCHOOLS_FLAG, validSchools } from "./spell-schools";
-import { allowsMinorDevotee, isDivineClass } from "@/divindades/minor-catalog";
-import { hasClass, worshipedMinorDeity } from "@/divindades/minor-runtime";
+import { getDivindadeFlag, isNimbDevotionEffect, nimbDevotionEffect } from "@/divindades";
 import { CLASS_DECISIONS_FLAG, classDecisionTraining, decisionData, type ClassDecisions } from "./class-decisions";
-import { ABANDONED_KNIGHT_ABILITIES, acceptsPaladins, ALMA_LIVRE, ALMA_LIVRE_FLAG, CAVALEIRO_BANDIDO, KOBOLD_TALENTS_FLAG, readAlmaLivre } from "./class-power-access";
+import { ABANDONED_KNIGHT_ABILITIES, ALMA_LIVRE, ALMA_LIVRE_FLAG, CAVALEIRO_BANDIDO, KOBOLD_TALENTS_FLAG, readAlmaLivre } from "./class-power-access";
 import { actorAttributeIncreases, attributeIncreaseItem, availableAttributeIncreases, isAttributeIncrease, LEGACY_INCREASE_LEVELS_FLAG } from "./attribute-increase";
 import { LINHAGEM_DRACONICA_ELEMENT_FLAG, readLinhagemElement, syncLinhagem } from "@/linhagem-draconica";
 import { bindSchoolMaster, bindSchoolSpecialist, ownedSpecialistSchools } from "@/especialista-em-escola";
 import { bindSpellPower, eligibleSpellPowerTargets, ownedSpellOptions, ownedSpellPowerTargets, spellPowerKind } from "@/spell-powers";
+import { actorDevotionGrants, actorDevotionKey, DEVOTION_ENERGY, DEVOTION_GRANT, devotionItemSource, devotionKey, devotionLabel, devotionRecord, validDevotionEnergy, validateDevotion } from "./devotion";
 
 export const PROGRESSION_SETTING = "characterLevelRequests";
 export const LEVEL_UP_SOUND = "characterLevelUpSound";
@@ -126,12 +126,14 @@ function ownedSource(item: FoundryItem): string {
     return (item.flags?.[MODULE_ID]?.characterSource as string | undefined) ?? native._stats?.compendiumSource ?? "";
 }
 
-function viableClass(actor: CharacterActor, name: string): boolean {
-    const deity = worshipedMinorDeity(actor);
-    if (!deity || !isDivineClass(name)) return true;
+function progressionDevotion(actor: CharacterActor, catalog: CharacterCatalog) {
     const details = actor.system?.detalhes as { raca?: string } | undefined;
-    return allowsMinorDevotee(deity, details?.raca ?? "", name) && (normalize(name) !== "paladino" ||
-        !(game.actors?.contents ?? []).some(other => other.id !== actor.id && hasClass(other, "paladino") && worshipedMinorDeity(other)?.name === deity.name));
+    const key = actorDevotionKey(actor, actor.system?.detalhes as { divindade?: string } | undefined);
+    const grants = actorDevotionGrants(catalog, key, actor.items?.contents ?? []);
+    const energy = actor.flags?.[MODULE_ID]?.[DEVOTION_ENERGY];
+    return { key, grants, granted: [...grants.keys()], energy: validDevotionEnergy(energy) ? energy : undefined,
+        race: details?.raca || actor.items?.contents.find(item => item.type === "race")?.name || "",
+        classes: classItems(actor).map(item => item.name), actorId: actor.id };
 }
 
 function itemId(seed: string, number: number): string {
@@ -146,9 +148,12 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
     const existing = owned.get(choice.classId);
     if (!selected && !existing) throw new Error("A classe escolhida não está mais no catálogo.");
     const className = selected?.name ?? existing!.name;
-    if (!canAdvanceClass(className, classItems(actor).map(item => item.name)) || !viableClass(actor, className)) {
+    const priorDevotion = progressionDevotion(actor, catalog);
+    if (!canAdvanceClass(className, priorDevotion.classes)) {
         throw new Error("A classe escolhida não está disponível para esta ficha.");
     }
+    const devotion = choice.devotion ?? { key: priorDevotion.key, granted: priorDevotion.granted, energy: priorDevotion.energy };
+    if (!validateDevotion(catalog, priorDevotion, devotion, className)) throw new Error("A devoção mudou. Reabra a subida e confira as escolhas.");
     const classLevel = Number(existing?.system.niveis ?? 0) + 1;
     const ids = levelGrantedItems(catalog, className, classLevel, choice, new Set((actor.items?.contents ?? []).map(item => normalize(item.name))));
     const native = actor.system?.attributes;
@@ -202,6 +207,21 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
         const source = await catalog.item(choice.classId);
         added.push({ ...source, _id: itemId(request.id, 0), system: { ...source.system, niveis: 1, inicial: false } });
     }
+    const previousPatron = devotionRecord(actor);
+    const changedDevotion = devotion.key !== priorDevotion.key;
+    const previousDevotionItems = changedDevotion ? (actor.items?.contents ?? []).filter(item => item === previousPatron
+        || [...priorDevotion.grants.values()].includes(item)
+        || devotionKey(String((item.flags?.[MODULE_ID]?.divindadeComplicacao as { deus?: string } | undefined)?.deus ?? "")) === priorDevotion.key
+            && Boolean(item.flags?.[MODULE_ID]?.divindadeComplicacao)) : [];
+    const previousDevotionSources = previousDevotionItems.map(item => ({ ...(item as FoundryItem & { toObject(): ItemSource }).toObject(), _id: item.id }));
+    const addingDevotionPowers = devotion.granted.filter(id => changedDevotion || !priorDevotion.grants.has(id));
+    for (const id of addingDevotionPowers) {
+        const power = await catalog.item(id);
+        power.flags = { ...power.flags, [MODULE_ID]: { ...power.flags?.[MODULE_ID], [DEVOTION_GRANT]: devotion.key } };
+        added.push({ ...power, _id: itemId(request.id, added.length + ids.length + 2) });
+    }
+    const patron = (changedDevotion || !previousPatron) && devotion.key ? await devotionItemSource(catalog, devotion.key, devotion.energy) : undefined;
+    if (patron) added.push({ ...patron, _id: itemId(request.id, added.length + ids.length + 2) });
     if (!accessible(actor, current) || stored()[actor.id]?.id !== request.id) throw new Error("A subida precisou ser atualizada. Abra a ficha novamente.");
     const priorAccess = readAlmaLivre(actor.flags?.[MODULE_ID]?.[ALMA_LIVRE_FLAG]);
     const koboldTalentTiers = koboldTiers(actor);
@@ -224,8 +244,17 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
     let changedDragonElement = false;
     const originalDragonElement = readLinhagemElement(actor);
     const dragonElement = originalDragonElement ? undefined : choice.dragonElement;
+    const oldNimbEffects = (actor.effects?.contents ?? []).filter(isNimbDevotionEffect);
+    const oldNimbIds = new Set(oldNimbEffects.map(effect => effect.id));
     try {
-        await embedCharacterItems(actor, created, { t20BuilderLinhagem: Boolean(dragonElement) });
+        if (!validateDevotion(catalog, progressionDevotion(actor, catalog), devotion, className)) throw new Error("A devoção deixou de estar disponível.");
+        await embedCharacterItems(actor, created, { t20BuilderLinhagem: Boolean(dragonElement), t20BuilderDeity: true });
+        if (previousDevotionItems.length) await actor.deleteEmbeddedDocuments("Item", previousDevotionItems.map(item => item.id), { t20BuilderDeity: true });
+        if (changedDevotion && oldNimbEffects.length) await actor.deleteEmbeddedDocuments("ActiveEffect", [...oldNimbIds]);
+        if (devotion.key === "nimb" && (!oldNimbEffects.length || changedDevotion)) {
+            const nimb = actor.items?.contents.find(item => getDivindadeFlag(item)?.automacao === "nimb");
+            if (nimb) await actor.createEmbeddedDocuments("ActiveEffect", [nimbDevotionEffect(nimb)]);
+        }
         if (existing) {
             await actor.updateEmbeddedDocuments("Item", [{ _id: existing.id, "system.niveis": classLevel }]);
             advancedExisting = true;
@@ -250,6 +279,9 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
             "system.attributes.pv.value": resourceAfterAdvance(pv.current, pv.max, Number(actor.system?.attributes?.pv?.max ?? pv.max)),
             "system.attributes.pm.value": resourceAfterAdvance(pm.current, pm.max, Number(actor.system?.attributes?.pm?.max ?? pm.max)),
             [`flags.${MODULE_ID}.lastCharacterAdvance`]: request.id,
+            ...(changedDevotion || patron ? { "system.detalhes.divindade": devotionLabel(catalog, devotion.key) } : {}),
+            ...(devotion.energy !== priorDevotion.energy ? devotion.energy ? { [`flags.${MODULE_ID}.${DEVOTION_ENERGY}`]: devotion.energy }
+                : { [`flags.${MODULE_ID}.-=${DEVOTION_ENERGY}`]: null } : {}),
             ...(Object.keys(decisions).length ? { [`flags.${MODULE_ID}.${CLASS_DECISIONS_FLAG}.${key}`]: decisions } : {}),
             ...Object.fromEntries(training.map(skill => [`system.pericias.${skill}.treinado`, true])),
             ...(choice.almaLivre ? { [`flags.${MODULE_ID}.${ALMA_LIVRE_FLAG}`]: choice.almaLivre } : {}),
@@ -262,7 +294,12 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
         try {
             if (advancedExisting && existing) await actor.updateEmbeddedDocuments("Item", [{ _id: existing.id, "system.niveis": classLevel - 1 }]);
             const createdIds = created.filter(item => actor.items?.get(item._id)).map(item => item._id);
-            if (createdIds.length) await actor.deleteEmbeddedDocuments("Item", createdIds);
+            if (createdIds.length) await actor.deleteEmbeddedDocuments("Item", createdIds, { t20BuilderDeity: true });
+            await embedCharacterItems(actor, previousDevotionSources.filter(item => !actor.items?.get(item._id)), { t20BuilderDeity: true });
+            const newNimbEffects = (actor.effects?.contents ?? []).filter(effect => isNimbDevotionEffect(effect) && !oldNimbIds.has(effect.id));
+            if (newNimbEffects.length) await actor.deleteEmbeddedDocuments("ActiveEffect", newNimbEffects.map(effect => effect.id));
+            const missingNimbEffects = oldNimbEffects.filter(effect => !actor.effects?.contents.some(current => current.id === effect.id));
+            if (missingNimbEffects.length) await actor.createEmbeddedDocuments("ActiveEffect", missingNimbEffects.map(effect => effect.toObject()), { keepId: true });
             await embedCharacterItems(actor, abandoned.filter(item => !actor.items?.get(item.id)).map(item => item.source));
             if (changedDragonElement) {
                 await actor.update(originalDragonElement ? { [`flags.${MODULE_ID}.${LINHAGEM_DRACONICA_ELEMENT_FLAG}`]: originalDragonElement }
@@ -321,9 +358,6 @@ async function openProgression(actor: CharacterActor, request: Request, announce
         const known = new Set((actor.items?.contents ?? []).map(item => normalize(item.name)));
         const classNames = classItems(actor).map(item => item.name);
         const flags = actor.flags?.[MODULE_ID];
-        const deity = worshipedMinorDeity(actor);
-        const deityName = (actor.items?.contents ?? []).map(item => item.flags?.[MODULE_ID]?.divindade as { nome?: string } | undefined)
-            .find(record => record?.nome)?.nome ?? details?.divindade ?? "";
         const traits = actor.system?.tracos as { profArmaduras?: { value?: string[] } } | undefined;
         const schools = { ...(flags?.[CHARACTER_SCHOOLS_FLAG] as Record<string, string[]> | undefined) };
         const decisions = flags?.[CLASS_DECISIONS_FLAG] as Record<string, ClassDecisions> | undefined;
@@ -341,16 +375,16 @@ async function openProgression(actor: CharacterActor, request: Request, announce
             trained: new Set(Object.entries(actor.system?.pericias ?? {}).filter(([, skill]) => (skill as { treinado?: boolean }).treinado).map(([key]) => key)),
             title: `${actor.name} · Nível ${request.level + 1}`, close: "Fazer mais tarde", draft, lockPhysical: band?.lockPhysical,
             canCastArcane: actor.items?.contents.some(item => isWynllaSpellChoice(item, classNames)),
-            schools, decisions, onSave: choice => writeDraft(request, choice), divineCircle: deity?.status,
-            powerAccess: { almaLivre: readAlmaLivre(flags?.[ALMA_LIVRE_FLAG]), paladinDevotion: acceptsPaladins(deityName, deity),
-                deity: deityName, shieldProficiency: traits?.profArmaduras?.value?.includes("esc"), canCast: spells.length > 0,
+            schools, decisions, onSave: choice => writeDraft(request, choice),
+            powerAccess: { almaLivre: readAlmaLivre(flags?.[ALMA_LIVRE_FLAG]),
+                shieldProficiency: traits?.profArmaduras?.value?.includes("esc"), canCast: spells.length > 0,
                 specialistSchools: ownedSpecialistSchools(actor) },
             koboldTalentTiers: koboldTiers(actor),
             attributeIncreases: actorAttributeIncreases(actor, request.level).history,
             knownSpellOptions: ownedSpellOptions(actor),
             spellPowerTargets: ownedSpellPowerTargets(actor),
             necromancy: { total: necromancy.length, necromancy: necromancy.filter(item => item.system.escola === "nec").length },
-            classAllowed: name => viableClass(actor, name),
+            devotion: progressionDevotion(actor, catalog),
         });
         if (!choice) return;
         const apply = () => applyAdvance(actor, request, catalog, choice, owned, band?.lockPhysical);

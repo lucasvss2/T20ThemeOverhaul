@@ -94,7 +94,7 @@ export function minorDeity(name: string | undefined): MinorDeity | undefined {
     return name ? byName.get(normalize(name.split(",")[0])) : undefined;
 }
 
-const divineClasses = new Set(["clerigo", "druida", "frade", "paladino", "cruzado"]);
+const divineClasses = new Set(["clerigo", "druida", "frade", "paladino", "cruzado", "ermitao", "santo"]);
 
 export function isDivineClass(name: string): boolean {
     return divineClasses.has(normalize(name));

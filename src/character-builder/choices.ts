@@ -12,6 +12,8 @@ import { attributeIncreaseVariant, availableAttributeIncreases, isAttributeIncre
 import { chooseMasterSchool, chooseSpecialistSchool, isSchoolMaster, isSchoolSpecialist, schoolSpecialistPrerequisite, type School } from "@/especialista-em-escola";
 import { spellDisplayName } from "./spell-catalog";
 import { chooseSpellPowerTarget, eligibleSpellPowerTargets, spellPowerKind, type SpellPowerTarget } from "@/spell-powers";
+import { isDivineClass } from "@/divindades/minor-catalog";
+import { availableDevotions, chooseDevotion, chooseDevotionEnergy, chooseDevotionPowers, devotionPowerAccess, validateDevotion, type DevotionChoice, type DevotionContext } from "./devotion";
 
 export const entryOptions = (entries: CatalogEntry[]): Option[] => entries.map(entry => ({ value: entry.uuid, label: entry.name, source: entry.source }));
 export const value = (data: FormData, key: string): string => String(data.get(key) ?? "");
@@ -37,6 +39,8 @@ export interface LevelChoice extends ClassDecisions {
     specialistSchool?: School;
     masterSchool?: School;
     spellPowerTarget?: string;
+    devotion?: DevotionChoice;
+    chooseOptionalDevotion?: boolean;
 }
 
 export const playerClassEntries = (catalog: CharacterCatalog) => [...new Map(catalog.list(entry => entry.type === "classe" && isPlayerClass(entry.name))
@@ -268,19 +272,20 @@ export async function chooseLevel(args: {
     requiredSpells?: readonly string[];
     necromancy?: { total: number; necromancy: number };
     preselected?: LevelChoice;
-    classAllowed?(name: string): boolean;
+    devotion?: DevotionContext;
     lockPhysical?: boolean;
     draft?: LevelChoice;
     onSave?(choice: LevelChoice): void;
     close?: string;
 }): Promise<LevelChoice | null> {
-    const { catalog, title, level, classCounts, known, attrs } = args;
+    const { catalog, title, level, classCounts, attrs, devotion } = args;
+    const known = new Set(args.known);
     const ownedNames = [...classCounts.keys()].map(id => catalog.entries.get(id)?.name ?? "");
     const eligibleClasses = new Map<string, Option>();
     for (const option of args.classes) {
         const name = catalog.entries.get(option.value)?.name ?? "";
         const key = normalize(name);
-        if (!canAdvanceClass(name, ownedNames) || args.classAllowed && !args.classAllowed(name)) continue;
+        if (!canAdvanceClass(name, ownedNames) || devotion && !availableDevotions(catalog, devotion, name).length) continue;
         if (!eligibleClasses.has(key) || classCounts.has(option.value)) eligibleClasses.set(key, option);
     }
     const classes = [...eligibleClasses.values()];
@@ -290,6 +295,16 @@ export async function chooseLevel(args: {
     const className = () => classDoc()?.name ?? "";
     const classKey = () => normalize(className());
     const classLevel = () => (classCounts.get(choice.classId) ?? 0) + 1;
+    const devotionChoice = () => choice.devotion ?? { key: devotion?.key ?? "", granted: [...(devotion?.granted ?? [])], energy: devotion?.energy };
+    const divineCircle = () => devotion ? catalog.deities.get(devotionChoice().key)?.minor?.status ?? 5 : args.divineCircle ?? 5;
+    let priorGrants = [...(devotion?.granted ?? [])];
+    const setDevotion = (plan: DevotionChoice) => {
+        for (const id of priorGrants) known.delete(normalize(catalog.entries.get(id)?.name ?? ""));
+        for (const id of plan.granted) known.add(normalize(catalog.entries.get(id)?.name ?? ""));
+        priorGrants = plan.granted;
+        choice.devotion = plan;
+        save();
+    };
     const ownedAlmaLivre = () => known.has(ALMA_LIVRE) ? args.powerAccess?.almaLivre : undefined;
     const almaLivre = (): AlmaLivre | undefined => ownedAlmaLivre()
         ?? (choice.almaLivreDonor ? { donor: choice.almaLivreDonor } : undefined);
@@ -313,7 +328,7 @@ export async function chooseLevel(args: {
     const allowed = () => {
         const allowance = spellAllowance(className(), classLevel(), pathName());
         if (!allowance) return;
-        const circle = allowance.type === "div" ? Math.min(allowance.circle, args.divineCircle ?? 5) : allowance.circle;
+        const circle = allowance.type === "div" ? Math.min(allowance.circle, divineCircle()) : allowance.circle;
         const picked = existingSchools(className());
         const current = validSchools(choice.schools);
         const schools = current.length >= 3 ? current : picked;
@@ -342,7 +357,7 @@ export async function chooseLevel(args: {
             label: "Magia adicional de Mago", entries: spellList(entry => Number(entry.system.circulo) === casting.bonusCircle && ["arc", "uni"].includes(entry.category), choice.spells),
         };
         if (classKey() === "vassalo" && classLevel() === 20) return {
-            label: "Magia de Imperador", entries: spellList(entry => spellFitsClass(entry, "div", Math.min(5, args.divineCircle ?? 5), "", "")),
+            label: "Magia de Imperador", entries: spellList(entry => spellFitsClass(entry, "div", divineCircle(), "", "")),
         };
     };
     const extraPower = () => {
@@ -383,7 +398,8 @@ export async function chooseLevel(args: {
     });
     const magicPower = () => [choice.power, ...(choice.grantedClassPowers ?? [])]
         .some(id => normalize(catalog.entries.get(id)?.name ?? "").startsWith("conhecimento magico"));
-    const powerAccess = (): PowerAccess => ({ ...args.powerAccess, canCast: !!allowed() || args.powerAccess?.canCast, almaLivre: undefined });
+    const powerAccess = (): PowerAccess => ({ ...args.powerAccess, ...(devotion ? devotionPowerAccess(catalog, devotionChoice().key) : {}),
+        canCast: !!allowed() || args.powerAccess?.canCast, almaLivre: undefined });
     let almaLivrePower = "";
     const sourceLevel = () => almaLivrePower ? almaLivreLevel(level) : classLevel();
     const powerKnown = () => new Set([...known, pathName(), ...automaticLevelItems(catalog, className(), classLevel(),
@@ -410,7 +426,9 @@ export async function chooseLevel(args: {
     };
 
     const steps: Step[] = args.preselected ? [] : [
-        { show: back => step({ title: title + " · Escolha de classe", back, close, content: cardPicker("class", "Classe", classes.map(option => entryCard(option, catalog.entries.get(option.value))), choice.classId),
+        { show: back => step({ title: title + " · Escolha de classe", back, close, content: cardPicker("class", "Classe", classes.map(option => entryCard(option, catalog.entries.get(option.value))), choice.classId)
+            + (devotion && !devotion.key && !devotion.classes.some(name => isDivineClass(name) || normalize(name) === "usurpador")
+                ? `<label class="builder-choice"><input type="checkbox" name="chooseOptionalDevotion" ${choice.chooseOptionalDevotion ? "checked" : ""}> Escolher devoção neste nível</label>` : ""),
             setup: wireCardPickers,
             save(data) {
                 const id = value(data, "class");
@@ -418,11 +436,35 @@ export async function chooseLevel(args: {
                     dragonElement: undefined, patron: undefined, affinity: undefined, secondaryAffinity: undefined, terrains: undefined, milestones: undefined, bonusPower: undefined, bonusSpell: undefined,
                     automaticSpells: undefined, powerSpells: undefined, castingPath: undefined, additionalAbilities: undefined, bonusAttributes: undefined,
                     grantedClassPowers: undefined, grantedDeityPower: undefined, almaLivreDonor: undefined, almaLivre: undefined, koboldTalentTier: undefined,
-                    specialistSchool: undefined, masterSchool: undefined, spellPowerTarget: undefined });
+                    specialistSchool: undefined, masterSchool: undefined, spellPowerTarget: undefined, devotion: undefined });
+                choice.chooseOptionalDevotion = data.has("chooseOptionalDevotion");
                 save();
             },
             validate() { if (!classes.some(option => option.value === choice.classId)) return "Escolha a classe."; },
         }) },
+        { show: async back => {
+            if (!devotion) return "skip";
+            const options = availableDevotions(catalog, devotion, className());
+            if (options.length === 1 && options[0] === devotion.key || options.includes("") && !choice.chooseOptionalDevotion) {
+                setDevotion({ key: devotion.key, granted: devotion.granted, energy: devotion.energy ?? devotionChoice().energy });
+                return "skip";
+            }
+            return chooseDevotion(catalog, options, title, devotionChoice().key, key => {
+                if (key !== devotionChoice().key) setDevotion({ key, granted: key === devotion.key ? devotion.granted : [] });
+            }, back, close);
+        } },
+        { show: async back => {
+            if (!devotion) return "skip";
+            const { key, granted } = devotionChoice();
+            const kept = key === devotion.key ? devotion.granted : [];
+            return chooseDevotionPowers(catalog, key, [...devotion.classes, className()], kept, granted, title,
+                powers => setDevotion({ ...devotionChoice(), key, granted: powers }), back, close);
+        } },
+        { show: async back => {
+            if (!devotion || devotion.key === devotionChoice().key && devotion.energy) return "skip";
+            return chooseDevotionEnergy(devotionChoice().key, title, devotionChoice().energy,
+                energy => setDevotion({ ...devotionChoice(), energy }), back, close);
+        } },
         ...classDecisionSteps({ catalog, className, level: classLevel, choices: () => choice, title, close, existingSchools, recorded: savedDecisions, onSave: save }),
         { show: back => {
             const hp = Math.max(1, Number(classDoc()?.system.pvPorNivel ?? 0) + (attrs.con ?? 0));
@@ -656,6 +698,7 @@ export async function chooseLevel(args: {
         } },
     );
     if (!await walk(steps)) return null;
+    if (devotion && !validateDevotion(catalog, devotion, devotionChoice(), className())) throw new Error("Revise a devoção e os poderes concedidos deste nível.");
     const access = almaLivre();
     if (access) choice.almaLivre = almaLivrePower ? { ...access, used: almaLivrePower } : access;
     choice.castingPath = pathName();

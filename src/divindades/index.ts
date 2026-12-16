@@ -50,6 +50,16 @@ export function getDivindadeFlag(item: { getFlag?: (s: string, k: string) => unk
     return f && typeof f.nome === "string" && Array.isArray(f.poderes) ? f : null;
 }
 
+export function isNimbDevotionEffect(effect: { flags?: Record<string, Record<string, unknown> | undefined> }): boolean {
+    return Boolean(effect.flags?.[MODULE_ID]?.[FLAG_NIMB_AE]);
+}
+
+export function nimbDevotionEffect(item: ItemLike): Record<string, unknown> {
+    return { name: "Devoto de Nimb (−5 perícias de Carisma)", img: item.img, origin: item.uuid,
+        changes: [{ key: "system.modificadores.pericias.atr.car", mode: 2, value: "-5", priority: 0 }], transfer: false,
+        flags: { [MODULE_ID]: { [FLAG_NIMB_AE]: true }, tormenta20: { durationScene: false } } };
+}
+
 // ── Tipos mínimos ─────────────────────────────────────────────────────────────
 
 interface ItemLike {
@@ -91,7 +101,7 @@ function actorDivindadeItem(actor: ActorLike): ItemLike | null {
 }
 
 function actorHasDevotoFiel(actor: ActorLike): boolean {
-    return (actor.items?.contents ?? []).some((i) => i.type === "poder" && norm(i.name).includes("devoto fiel"));
+    return (actor.items?.contents ?? []).some((i) => i.type === "poder" && /^(?:devoto fiel|abencoado)(?:$|\s*\()/.test(norm(i.name)));
 }
 
 function esc(s: string): string {
@@ -298,25 +308,19 @@ async function finalizeDivindade(
         const toCreate: Record<string, unknown>[] = [];
         for (const n of chosen) {
             const p = powers.get(n);
-            if (p) toCreate.push(p.doc.toObject());
+            if (p) {
+                const data = p.doc.toObject();
+                const flags = data.flags as FoundryItem["flags"];
+                data.flags = { ...flags, [MODULE_ID]: { ...flags?.[MODULE_ID], grantedByDevotion: norm(flag.nome) } };
+                toCreate.push(data);
+            }
         }
         if (toCreate.length) await actor.createEmbeddedDocuments?.("Item", toCreate);
-        const comp = item; // origem/ícone dos efeitos derivados = o item da divindade
-
         // 3) campo da ficha
         await actor.update?.({ "system.detalhes.divindade": flag.nome });
 
         // 4) Nimb: AE persistente −5 em perícias de Carisma
-        if (flag.automacao === "nimb") {
-            await actor.createEmbeddedDocuments?.("ActiveEffect", [{
-                name: "Devoto de Nimb (−5 perícias de Carisma)",
-                icon: item.img, img: item.img,
-                origin: comp && (comp as { uuid?: string }).uuid,
-                changes: [{ key: "system.modificadores.pericias.atr.car", mode: 2, value: "-5", priority: 0 }],
-                transfer: false,
-                flags: { [MODULE_ID]: { [FLAG_NIMB_AE]: true }, tormenta20: { durationScene: false } },
-            }], { render: false });
-        }
+        if (flag.automacao === "nimb") await actor.createEmbeddedDocuments?.("ActiveEffect", [nimbDevotionEffect(item)], { render: false });
 
         const names = chosen.length ? chosen.join(", ") : "nenhum poder concedido (escolha depois via GM)";
         await ChatMessage.create({
@@ -358,7 +362,7 @@ async function onDivindadeDeleted(actor: ActorLike, item: ItemLike): Promise<voi
 
 async function removeNimbAE(actor: ActorLike): Promise<void> {
     const ids = (actor.effects?.contents ?? [])
-        .filter((e) => (e.flags?.[MODULE_ID] as Record<string, unknown> | undefined)?.[FLAG_NIMB_AE])
+        .filter(isNimbDevotionEffect)
         .map((e) => e.id ?? "").filter(Boolean) as string[];
     if (ids.length) await actor.deleteEmbeddedDocuments?.("ActiveEffect", ids);
 }
@@ -498,6 +502,7 @@ export function setupDivindades(): void {
 
     Hooks.on("deleteItem", (...args: unknown[]) => {
         try {
+            if ((args[1] as { t20BuilderDeity?: boolean } | undefined)?.t20BuilderDeity) return;
             const item = args[0] as ItemLike & { parent?: ActorLike | null };
             const userId = args[2] as string;
             if (userId !== game.user?.id) return;
