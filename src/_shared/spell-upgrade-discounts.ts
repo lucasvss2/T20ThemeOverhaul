@@ -70,7 +70,8 @@ export function selectedDiscounts(total: number, upgradeCost: number, allowances
     let base: Allowance | undefined;
     let withBase: Allowance | undefined;
     const cumulative: Allowance[] = [];
-    const baseRoom = Math.max(0, total - upgradeCost - 1);
+    // O mínimo de 1 PM vale para a conjuração inteira, inclusive os aprimoramentos.
+    const baseRoom = Math.max(0, total - upgradeCost);
     for (const allowance of allowances) {
         if (allowance.scope === "upgradeMana") continue;
         const amount = allowance.scope === "upgrades" ? upgradeDiscount(remainingUpgrades, [allowance.amount]) : positiveCost(allowance.amount);

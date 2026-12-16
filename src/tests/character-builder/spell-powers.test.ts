@@ -48,8 +48,17 @@ describe("vínculos de Foco e Especialização em Magia", () => {
         const bolsa = { label: "Bolsa de Pó", amount: 2, scope: "upgradeMana", accumulation: "highest" } as const;
         const other = { ...wynlla, label: "Outra redução de aprimoramento", accumulation: "highest" } as const;
         expect(selectedDiscounts(6, 3, [master, wynlla])).toEqual([master, wynlla]);
-        expect(selectedDiscounts(4, 3, [master, wynlla, other])).toEqual([wynlla]);
+        expect(selectedDiscounts(4, 3, [master, wynlla, other])).toEqual([master, wynlla]);
         expect(selectedDiscounts(6, 3, [master, wynlla, bolsa])).toEqual([bolsa, master, { ...wynlla, amount: 1 }]);
         expect(selectedDiscounts(5, 2, [master, wynlla, bolsa])).toEqual([bolsa, master]);
+    });
+
+    it("permite descontar o último PM da base quando o total da magia aprimorada ainda cobre o mínimo", () => {
+        const master = { label: "Mestre em Escola", amount: 1, scope: "spell", accumulation: "highest" } as const;
+        const wynlla = { label: "Presente de Wynlla", amount: 1, scope: "upgrades", accumulation: "withBase" } as const;
+
+        expect(selectedDiscounts(4, 3, [master, wynlla])).toEqual([master, wynlla]);
+        expect(selectedDiscounts(2, 1, [master, wynlla]).reduce((total, entry) => total + entry.amount, 0)).toBe(1);
+        expect(selectedDiscounts(1, 0, [master, wynlla])).toEqual([]);
     });
 });

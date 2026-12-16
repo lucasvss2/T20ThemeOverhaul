@@ -521,8 +521,7 @@ function originStep(catalog: CharacterCatalog, draft: Draft, settings: CreationS
     const restriction: typeof checkPower = (id, selected) => {
         if (id === HERANCA_EXTRA && !selected.has(heranca?.uuid ?? "")) return "Escolha Herança antes de dobrar o limite.";
         if (id === regionalWynlla?.uuid && !native) return "Requer que o personagem seja nativo de Wynlla.";
-        if (!(id === regionalWynlla?.uuid && native) && isWynllaPower(catalog.entries.get(id))
-            && !canCastArcaneClass(context.className)) return "Requer uma magia arcana de 1º círculo.";
+        if (isWynllaPower(catalog.entries.get(id)) && !canCastArcaneClass(context.className)) return "Requer uma magia arcana de 1º círculo.";
         return checkPower(id, selected);
     };
     const duplo = Boolean(slots && isDuploFeerico(origin.name));
