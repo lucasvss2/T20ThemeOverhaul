@@ -13,7 +13,7 @@ import { ABANDONED_KNIGHT_ABILITIES, ALMA_LIVRE, ALMA_LIVRE_FLAG, CAVALEIRO_BAND
 import { attributeIncreaseItem, availableAttributeIncreases, isAttributeIncrease, type AttributeIncrease } from "./attribute-increase";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
 import { BESTIARY_RACE_STATS, raceGrants, raceAttributeSummary, racialAllocationValid, racialAttributeRule } from "./race-options";
-import { configureRaceItem, configureRacialItem, duendeMovement, duendeSize, extraRaceAttribute, racialSpells, raceSteps, selectedRaceGrants, type RaceSelection } from "./race-steps";
+import { configureRaceItem, configureRacialItem, duendeMovement, duendeSize, extraRaceAttribute, finishDuendeRoll, racialSpells, raceSteps, selectedRaceGrants, type RaceSelection } from "./race-steps";
 import { chooseAttributes, initialAttributeSelection, type AttributeMethod } from "./attribute-step";
 import { ancestryBenefitName, ancestryBenefitPower, ancestryBenefitSkill, ancestryBenefitStep, ancestryDonorPowerStep,
     ancestryDonorStep, describeAncestryBenefit, inheritedSize, type AncestryBenefit } from "./ancestry-benefit";
@@ -26,7 +26,7 @@ import { applyAspirante, ASPIRANTE_ATTRIBUTE_FLAG, buildAspiranteAE, isAspirante
 import { COMPLICATION_POWER_FLAG, qualifiesForClassComplicationPower } from "./complications";
 import { emptyEquipment, equipmentAccount, equipmentForClass, equipmentLineUpgrades, isStartingEquipment, itemPrice, selectedKit, startingCoins, startingFunds, tibar, type EquipmentDraft } from "./equipment-market";
 import { marketStep, startingEquipmentStep } from "./equipment-step";
-import { applyEquipmentUpgrades } from "./equipment-upgrades";
+import { applyEquipmentUpgrades, equipmentUpgradeLabels } from "./equipment-upgrades";
 import { classEquipmentLines, classEquipmentStep, configureStartingGift } from "./class-equipment";
 import { finishStartingMoneyRoll } from "./equipment-roll";
 import { CLASS_DECISIONS_FLAG, classDecisionItems, classDecisionSteps, classDecisionTraining, decisionData, EMPTY_CLASS_DECISIONS, lineageName, type ClassDecisions } from "./class-decisions";
@@ -38,6 +38,7 @@ import { fixedOriginSkills, originTrades, specifiedOriginTrade, tradeSkill } fro
 import { fixedOriginGrants, specialOriginStep, specialOriginSummary, type SpecialOriginChoice } from "./special-origin-choices";
 import { addGolemCreationOptions, appendGolemSpell, configureGolemGrant, golemGrants, golemMashinStep, golemReview, golemSteps, golemWonderStep, storeGolemSelection } from "./golem-builder";
 import { AWAKENED_GOLEM_SOURCE, awakenGolemKind, GOLEM_PURPOSE, golemAttribute, golemMovement, golemSize, type GolemSelection } from "./golem-rules";
+import { reviewAttributes, reviewGroups, reviewPower, reviewSchools, reviewStats } from "./review";
 
 export const CREATION_SETTING = "characterCreation";
 export interface CreationSettings { maxBase: number; variedAges: boolean; complications: boolean; attributeMethod: AttributeMethod; startingMoneyMultiplier: number }
@@ -52,6 +53,7 @@ export interface CharacterActor extends FoundryActor {
     nivel: number;
     reset(): void;
     updateSource(data: Record<string, unknown>): unknown;
+    toObject(): { items: ItemSource[]; effects: Record<string, unknown>[]; system: Record<string, unknown> } & Record<string, unknown>;
     sheet?: { render(force?: boolean): unknown; element?: HTMLElement | JQuery };
     testUserPermission(user: unknown, level: string): boolean;
     delete(): Promise<unknown>;
@@ -221,7 +223,7 @@ function validImage(path: string): boolean {
     return !path || !/^[a-z][a-z\d+.-]*:/i.test(path) || /^https?:\/\//i.test(path);
 }
 
-function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: CreationSettings, stock: CatalogEntry[], equipmentKit: () => ReturnType<typeof equipmentForClass>): Step[] {
+function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: CreationSettings): Step[] {
     const raceOptions = catalog.races();
     const race = () => catalog.entries.get(draft.race)!;
     const klass = () => catalog.entries.get(draft.initial)!;
@@ -452,11 +454,7 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
             }
             const powers = generalCandidates();
             const context = benefitContext([...classTrained(), ...draft.extraSkills], false);
-            const check = benefitRestriction(powers, context);
-            const restriction: typeof check = (id, selected) => {
-                if (isWynllaPower(catalog.entries.get(id)) && !canCastArcaneClass(klass().name)) return "Requer uma magia arcana de 1º círculo.";
-                return check(id, selected);
-            };
+            const restriction = benefitRestriction(powers, context);
             const options: CardOption[] = [
                 ...skills.map(skill => ({ value: `skill:${skill.value}`, label: `Treino em ${skill.label}`, source: "Perícia", group: "skill" })),
                 ...catalogCards(powers).map(card => ({ ...card, group: "power" })),
@@ -517,14 +515,20 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
         { show: back => chooseDevotionEnergy(draft.deity, "Criar personagem", draft.devotionEnergy,
             energy => { draft.devotionEnergy = energy; }, back) },
         almaLivreStep(() => draft.granted, specialOriginPowers),
+    ];
+}
+
+function equipmentSteps(catalog: CharacterCatalog, draft: Draft, settings: CreationSettings, stock: CatalogEntry[], equipmentKit: () => ReturnType<typeof equipmentForClass>): Step[] {
+    return [
         { show: back => {
             const { slots, defaults } = equipmentKit();
             return startingEquipmentStep(slots, defaults, draft.equipment, back);
         } },
-        { show: back => classEquipmentStep(stock, klass().name, draft.equipment, back) },
+        { show: back => classEquipmentStep(stock, catalog.entries.get(draft.initial)!.name, draft.equipment, back) },
         { show: back => {
             const { slots, defaults } = equipmentKit();
-            return marketStep(stock, slots, defaults, draft.equipment, draft.base + (band()?.levels ?? 0), settings.startingMoneyMultiplier, back);
+            const band = settings.variedAges && draft.age !== "" ? ageBand(Number(draft.age), catalog.entries.get(draft.race)!.name) : undefined;
+            return marketStep(stock, slots, defaults, draft.equipment, draft.base + (band?.levels ?? 0), settings.startingMoneyMultiplier, back);
         } },
     ];
 }
@@ -534,10 +538,10 @@ function originStep(catalog: CharacterCatalog, draft: Draft, context: BenefitCon
     const custom = draft.origin === CUSTOM_ORIGIN;
     const purpose = draft.origin === GOLEM_PURPOSE;
     const slots = purpose ? 1 : band?.originLimit ?? (origin.fixed ? 1 : 2);
-    const namedPowers = origin.powers.map(id => catalog.entries.get(id)!).filter(Boolean);
+    const namedPowers = origin.powers.map(id => catalog.entries.get(id)!).filter(entry => entry && !isWynllaPower(entry));
     const heranca = normalize(origin.name) === "herdeiro" ? namedPowers.find(power => normalize(power.name) === "heranca") : undefined;
     const groupPowers = origin.group ? generalCandidates.filter(entry => normalize(entry.subtype) === origin.group) : [];
-    const regionalWynlla = WYNLLA_ORIGINS.has(normalize(origin.name)) ? generalCandidates.find(isWynllaPower) : undefined;
+    const regionalWynlla = WYNLLA_ORIGINS.has(normalize(origin.name)) ? catalog.list(isWynllaPower)[0] : undefined;
     const powers = purpose || custom || origin.assigned ? generalCandidates : [...namedPowers, ...groupPowers, ...(regionalWynlla ? [regionalWynlla] : [])];
     const distinctPowers = [...new Map(powers.map(power => [normalize(power.name), power])).values()].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
     const trade = specifiedOriginTrade[normalize(origin.name)];
@@ -597,7 +601,7 @@ function originStep(catalog: CharacterCatalog, draft: Draft, context: BenefitCon
             draft.nativeWynlla = data.has("nativeWynlla");
             const selectedPowers = draft.originBenefits.filter(id => !id.startsWith("skill:") && id !== HERANCA_EXTRA);
             draft.originPowers = slots && (origin.fixed || origin.assigned)
-                ? [...origin.powers, ...fixedOriginGrants(catalog, origin.name), ...selectedPowers] : selectedPowers;
+                ? [...namedPowers.map(entry => entry.uuid), ...fixedOriginGrants(catalog, origin.name), ...selectedPowers] : selectedPowers;
             draft.originTrained = [...fixedSkills.filter(key => !context.trained.includes(key)), ...values(data, "originReplacement"),
                 ...draft.originBenefits.filter(id => id.startsWith("skill:")).map(id => id.slice(6))];
             const borrowed = duploOptions.find(option => option.id === value(data, "duploAbility"));
@@ -658,8 +662,7 @@ async function chooseComplicationPowers(catalog: CharacterCatalog, draft: Draft,
     if (!draft.complication && !draft.adultChoice) return "skip" as const;
     const owned = [...draft.originPowers, draft.versatilePower].filter(Boolean);
     const check = benefitRestriction(general, { ...context, known: new Set([...context.known, ...owned.map(id => normalize(catalog.entries.get(id)?.name ?? ""))]) });
-    const restriction = (id: string) => check(id, new Set()) ?? (isWynllaPower(catalog.entries.get(id))
-        && (!context.canCast || !canCastArcaneClass(context.className)) ? "Requer uma magia arcana de 1º círculo." : undefined);
+    const restriction = (id: string) => check(id, new Set());
     const options = general.map(entry => ({ ...entryCard({ value: entry.uuid, label: entry.name, source: entry.source }, entry), restriction: restriction(entry.uuid) }));
     return step({ title: "Criar personagem · Poder da complicação", back, setup: wireCardPickers,
         content: `${draft.complication ? cardPicker("complicationPower", `Poder de ${catalog.entries.get(draft.complication)!.name}`, options, draft.complicationPower, true) : ""}
@@ -722,7 +725,92 @@ export async function openCharacterCreator(): Promise<void> {
         }
         return kit;
     };
-    if (!await walk(initialSteps(catalog, draft, settings, stock, equipmentKit))) return;
+    if (!await walk([...initialSteps(catalog, draft, settings), ...equipmentSteps(catalog, draft, settings, stock, equipmentKit)])) return;
+    const levels = new Map<number, LevelChoice>();
+    const plan = () => planCreation(catalog, structuredClone(draft), settings, equipmentKit, levels);
+    let prepared = await plan();
+    if (!prepared) return;
+    const appearance = () => step({ title: "Criar personagem · Aparência",
+        content: `${fileField("portrait", "Retrato (opcional)", draft.image)}${fileField("token", "Token (opcional)", draft.token)}`, setup: wireFilePicker,
+        save(data) { draft.image = value(data, "portrait").trim(); draft.token = value(data, "token").trim(); },
+        validate() { if (!validImage(draft.image) || !validImage(draft.token)) return "Use um caminho de arquivo do Foundry ou uma URL HTTPS."; },
+    });
+    if (await appearance() !== "next") return;
+    for (;;) {
+        const { working, final, plans, race, band, trained, suspended, balance, spellSchools, assemble } = prepared;
+        working.image = draft.image;
+        working.token = draft.token;
+        const assembly = await assemble();
+        const predicted = previewCharacter(assembly, skillTraining(trained), working.aspiranteAttribute);
+        const stats = predicted?.system?.attributes;
+        const origin = band?.originLimit === 0 && draft.origin !== GOLEM_PURPOSE ? "Sem origem" : catalog.origins.get(draft.origin)!.name;
+        const action = await step({ title: "Criar personagem · Revisão", back: true, backLabel: "Editar escolhas", confirm: "Criar ficha",
+            content: `<h2>${escapeHtml(working.name)}</h2><p>${escapeHtml([race.name, origin, band?.name].filter(Boolean).join(" · "))}</p>
+                ${reviewStats([
+                    { key: "level", label: "Nível final", value: final }, { key: "defense", label: "Defesa prevista", value: stats?.defesa?.value },
+                    { key: "pv", label: "PV máximos", value: stats?.pv?.max }, { key: "pm", label: "PM máximos", value: stats?.pm?.max },
+                    { key: "money", label: "Dinheiro restante", value: tibar(balance) },
+                ])}
+                ${reviewAttributes(predicted)}
+                ${reviewGroups([
+                    { label: "Classes", items: [...plans].map(([id, count]) => `${catalog.entries.get(id)!.name} · nível ${count}`) },
+                    { label: "Devoção", items: working.deity ? [devotionLabel(catalog, working.deity)] : [] },
+                    { label: "Chassi e fonte", items: working.golem.chassis ? [golemReview(catalog, working.golem)] : [] },
+                    { label: "Perícias treinadas", items: [...trained].map(skillLabel) },
+                    { label: "Habilidades e poderes", items: assembly.grants.filter(item => item.type === "poder")
+                        .map(item => reviewPower(item, id => assembly.grants.find(spell => spell._id === id)?.name)) },
+                    { label: "Magias", items: assembly.grants.filter(item => item.type === "magia").map(item => item.name) },
+                    { label: "Escolas de magia", items: [...plans.keys()].flatMap(id => {
+                        const name = catalog.entries.get(id)!.name;
+                        const schools = reviewSchools(spellSchools[normalize(name)]);
+                        return schools ? [`${name} · ${schools}`] : [];
+                    }) },
+                    { label: "Equipamentos", items: assembly.grants.filter(item => ["arma", "equipamento", "consumivel", "tesouro"].includes(item.type))
+                        .map(item => [`${Number(item.system.qtd ?? 1)} × ${item.name}`, ...equipmentUpgradeLabels(item)].join(" · ")) },
+                    { label: "Aparência", items: [working.image && `Retrato · ${working.image}`, working.token && `Token · ${working.token}`].filter(Boolean) },
+                ])}
+                ${suspended ? `<p>${escapeHtml(catalog.entries.get(working.complicationPower)?.name)} ficará suspenso até a classe da complicação atingir metade dos níveis da ficha.</p>` : ""}`,
+        });
+        if (action === "closed") return;
+        if (action === "next") {
+            if (!canCreateCharacter() || JSON.stringify(creationSettings()) !== JSON.stringify(settings)
+                || epicDefense !== game.settings.get("tormenta20", "progressiveDefense")) throw new Error("As permissões ou regras mudaram durante a criação. Revise suas escolhas com a configuração atual.");
+            if (!validateDevotion(catalog, { key: "", granted: [], race: race.name, classes: [...plans.keys()].map(id => catalog.entries.get(id)!.name) },
+                { key: working.deity, granted: working.granted, energy: working.devotionEnergy })) throw new Error("A devoção deixou de estar disponível para uma das classes escolhidas.");
+            const save = async () => {
+                const persist = () => persistCharacter(assembly, working, trained);
+                if (final === 1 && draft.equipment.startingRoll) await finishStartingMoneyRoll(draft.equipment.startingRoll.id, persist);
+                else await persist();
+            };
+            const attributeRoll = draft.attributeSelection.rolled;
+            const finish = () => attributeRoll ? finishCreationWithRoll(attributeRoll.id, save) : save();
+            if (working.raceSelection.randomId) await finishDuendeRoll(working.raceSelection.randomId, finish);
+            else await finish();
+            return;
+        }
+        const options = [{ value: "initial", label: "Raça, classe inicial, origem, atributos e benefícios" }, { value: "equipment", label: "Equipamentos e compras" },
+            { value: "levels", label: "Poderes e magias por nível" }, { value: "appearance", label: "Retrato e token" }];
+        let edit = "";
+        const editAction = await step({ title: "Criar personagem · Editar escolhas", back: true, backLabel: "Voltar à revisão", confirm: "Abrir etapa",
+            content: cardPicker("editStage", "Etapa para editar", options, ""), setup: wireCardPickers,
+            save(data) { edit = value(data, "editStage"); }, validate() { if (!options.some(option => option.value === edit)) return "Escolha a etapa para editar."; },
+        });
+        if (editAction === "closed") return;
+        if (editAction === "back") continue;
+        if (edit === "appearance") { if (await appearance() !== "next") return; continue; }
+        if (edit === "initial" && !await walk([...initialSteps(catalog, draft, settings), ...equipmentSteps(catalog, draft, settings, stock, equipmentKit)])) return;
+        if (edit === "equipment") {
+            if (!await walk(equipmentSteps(catalog, draft, settings, stock, equipmentKit))) return;
+            // O inventário é montado novamente com as escolhas revisadas.
+            prepared.working.equipment = draft.equipment;
+            continue;
+        }
+        prepared = await plan();
+        if (!prepared) return;
+    }
+}
+
+async function planCreation(catalog: CharacterCatalog, draft: Draft, settings: CreationSettings, equipmentKit: () => ReturnType<typeof equipmentForClass>, levels: Map<number, LevelChoice>) {
     const race = catalog.entries.get(draft.race)!;
     const band = settings.variedAges && draft.age !== "" ? ageBand(Number(draft.age), race.name) : undefined;
     const final = draft.base + (band?.levels ?? 0);
@@ -862,8 +950,7 @@ export async function openCharacterCreator(): Promise<void> {
         return chooseLevel({ catalog,
         classes: options, classCounts, level, known: knownPowers(), attrs, trained,
         title: `Criar personagem · Nível ${level} de ${final}`, lockPhysical: band?.lockPhysical,
-        canCastArcane: [...spellTraditions.values()].includes("arc"),
-        schools: spellSchools, decisions: classDecisions, preselected, divineCircle: catalog.deities.get(draft.deity)?.minor?.status,
+        schools: spellSchools, decisions: classDecisions, preselected, draft: levels.get(level), divineCircle: catalog.deities.get(draft.deity)?.minor?.status,
         powerAccess: { ...powerAccess, almaLivre, canCast: [...classCounts].some(([id, count]) => classCanCastSpells(catalog.entries.get(id)!.name, count)) },
         koboldTalentTiers,
         attributeIncreases: draft.attributeIncreases,
@@ -876,14 +963,19 @@ export async function openCharacterCreator(): Promise<void> {
     };
     if (spellAllowance(initial.name, 1) || normalize(initial.name) === "arcanista") {
         const grantedClassPowers = [...ids].filter(id => !startingPowers.has(id) || draft.specialOrigin?.origin === "futura lenda" && draft.specialOrigin.picks.includes(id));
-        const first = await choices(new Map(), 1, entryOptions([initial]), { ...draft.initialDecisions, classId: draft.initial, power: "", spells: [], attribute: "", grantedClassPowers });
+        const saved = levels.get(1);
+        const previous = saved?.classId === draft.initial ? saved : undefined;
+        const first = await choices(new Map(), 1, entryOptions([initial]), { ...previous, ...draft.initialDecisions, classId: draft.initial,
+            power: "", spells: previous?.spells ?? [], attribute: "", grantedClassPowers });
         if (!first) return;
+        levels.set(1, structuredClone(first));
         learn(first);
     }
     const classes = entryOptions(playerClassEntries(catalog));
     for (let level = 2; level <= final; level++) {
         const choice = await choices(plans, level, classes);
         if (!choice) return;
+        levels.set(level, structuredClone(choice));
         const classLevel = (plans.get(choice.classId) ?? 0) + 1;
         plans.set(choice.classId, classLevel);
         learn(choice);
@@ -897,8 +989,7 @@ export async function openCharacterCreator(): Promise<void> {
             const name = catalog.entries.get(classId)!.name;
             for (const entry of powerChoices(catalog, name, level, final, known, attrs, trained, entry =>
                 (entry.category === "geral" || level >= 2) && normalize(entry.subtype) !== "tormenta"
-                && (isAttributeIncrease(entry) ? availableIncreases.length > 0 : spellPowerKind(entry) === "focus" || !known.has(normalize(entry.name)))
-                && (!isWynllaPower(entry) || [...spellTraditions.values()].includes("arc")),
+                && (isAttributeIncrease(entry) ? availableIncreases.length > 0 : spellPowerKind(entry) === "focus" || !known.has(normalize(entry.name))),
                 { ...powerAccess, canCast: [...plans].some(([id, count]) => classCanCastSpells(catalog.entries.get(id)!.name, count)) })) {
                 const kind = spellPowerKind(entry);
                 if (!kind || availableSpellTargets(kind).length) allowed.set(entry.uuid, entry);
@@ -958,9 +1049,11 @@ export async function openCharacterCreator(): Promise<void> {
         wynllaSpell = await chooseWynllaSpell(entryOptions(options));
         if (!wynllaSpell) return;
     }
-    const { slots, defaults } = equipmentKit();
-    const funds = () => startingFunds(final, draft.equipment.startingRoll?.total ?? 0, settings.startingMoneyMultiplier);
-    const account = () => equipmentAccount(funds(), selectedKit(slots, defaults, draft.equipment), draft.equipment);
+    const account = () => {
+        const { slots, defaults } = equipmentKit();
+        const funds = startingFunds(final, draft.equipment.startingRoll?.total ?? 0, settings.startingMoneyMultiplier);
+        return equipmentAccount(funds, selectedKit(slots, defaults, draft.equipment), draft.equipment);
+    };
     const assemble = async () => {
         const selection = account();
         const assembly = await prepareCharacter(catalog, draft, plans, [...ids], increases, band, spellTraditions, spellClasses, spellAttributes, spellSchools, classDecisions, wynllaSpell, almaLivre, koboldTalentTiers);
@@ -981,47 +1074,10 @@ export async function openCharacterCreator(): Promise<void> {
     };
     const classComplication = Boolean(catalog.entries.get(draft.complication)?.subtype);
     const suspended = classComplication && !qualifiesForClassComplicationPower(plans.get(draft.initial) ?? 0, final);
-    const finished = await walk([
-        { show: back => step({ title: "Criar personagem · Aparência", back,
-            content: `${fileField("portrait", "Retrato (opcional)", draft.image)}${fileField("token", "Token (opcional)", draft.token)}`, setup: wireFilePicker,
-            save(data) { draft.image = value(data, "portrait").trim(); draft.token = value(data, "token").trim(); },
-            validate() { if (!validImage(draft.image) || !validImage(draft.token)) return "Use um caminho de arquivo do Foundry ou uma URL HTTPS."; },
-        }) },
-        { show: async back => {
-            const defense = predictedDefense(await assemble(), trained, draft.aspiranteAttribute);
-            return step({ title: "Criar personagem · Revisão", back, confirm: "Criar ficha",
-            content: `<h2>${escapeHtml(draft.name)}</h2><p>${escapeHtml(race.name)} · ${escapeHtml(catalog.origins.get(draft.origin)!.name)}${band ? ` · ${escapeHtml(band.name)}` : ""}</p>
-                <dl class="builder-review-stats">
-                    <div><dt>Nível final</dt><dd>${final}</dd></div>
-                    <div><dt>Defesa prevista</dt><dd data-predicted-defense>${defense ?? "Indisponível"}</dd></div>
-                    <div><dt>Dinheiro restante</dt><dd>${tibar(account().balance)}</dd></div>
-                </dl>
-                <p>${escapeHtml([...plans].map(([id, count]) => `${catalog.entries.get(id)!.name} ${count}`).join(" · "))}</p>
-                ${draft.golem.chassis ? `<p>${escapeHtml(golemReview(catalog, draft.golem))}</p>` : ""}
-                ${draft.deity ? `<p>Devoção · ${escapeHtml(devotionLabel(catalog, draft.deity))}</p>` : ""}
-                <p>${escapeHtml([...trained].map(skillLabel).join(", "))}</p>
-                <p>${escapeHtml([...ids].map(id => catalog.entries.get(id)?.name).filter(Boolean).join(" · "))}</p>
-                ${draft.attributeIncreases.length ? `<p>${draft.attributeIncreases.map(({ attribute }) => `Aumento de Atributo (${escapeHtml(ATTRIBUTES[attribute])})`).join(" · ")}</p>` : ""}
-                ${suspended ? `<p>${escapeHtml(catalog.entries.get(draft.complicationPower)?.name)} ficará suspenso até a classe da complicação atingir metade dos níveis da ficha.</p>` : ""}`,
-            });
-        } },
-    ]);
-    if (!finished) return;
-    if (!canCreateCharacter() || JSON.stringify(creationSettings()) !== JSON.stringify(settings)
-        || epicDefense !== game.settings.get("tormenta20", "progressiveDefense")) throw new Error("As permissões ou regras mudaram durante a criação. Revise suas escolhas com a configuração atual.");
-    if (!validateDevotion(catalog, { key: "", granted: [], race: race.name, classes: [...plans.keys()].map(id => catalog.entries.get(id)!.name) },
-        { key: draft.deity, granted: draft.granted, energy: draft.devotionEnergy })) throw new Error("A devoção deixou de estar disponível para uma das classes escolhidas.");
-    const save = async () => {
-        const persist = async () => persistCharacter(await assemble(), draft, trained);
-        if (final === 1 && draft.equipment.startingRoll) await finishStartingMoneyRoll(draft.equipment.startingRoll.id, persist);
-        else await persist();
-    };
-    const attributeRoll = draft.attributeSelection.rolled;
-    if (attributeRoll) await finishCreationWithRoll(attributeRoll.id, save);
-    else await save();
+    return { working: draft, final, plans, race, band, trained, suspended, spellSchools, get balance() { return account().balance; }, assemble };
 }
 
-interface CharacterAssembly {
+export interface CharacterAssembly {
     actorSource: {
         items: ItemSource[];
         effects: Record<string, unknown>[];
@@ -1151,12 +1207,16 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
     const sizes = ["min", "peq", "med", "gra", "eno", "col"];
     const size = sizes[Math.max(0, sizes.indexOf(baseSize ?? "med") - Number(!!band?.smaller))] ?? "med";
     const tokenSize = (awakened || heritageSize) && size === "gra" ? { width: 2, height: 2 } : {};
+    const effects = ageEffect(band);
+    if (draft.raceSelection.random && normalize(race.name) === "duende") effects.push({ name: "Sonhos Malucos", type: "base", transfer: false,
+        changes: [{ key: "system.attributes.pm.bonus.total", mode: 2, value: "2" }] });
     const actorSource: CharacterAssembly["actorSource"] = { name: draft.name, type: "character", ...(draft.image ? { img: draft.image } : {}),
         prototypeToken: { actorLink: true, ...tokenSize, ...(draft.token ? { texture: { src: draft.token } } : {}) },
         flags: { [MODULE_ID]: {
             characterCreation: { age: draft.age === "" ? null : Number(draft.age), ageBand: band?.name ?? null, baseLevel: draft.base, origin: draft.origin, ageChoices: draft.ageComplications, nativeWynlla: draft.nativeWynlla,
                 ...([...plans.values()].reduce((total, count) => total + count, 0) === 1 && draft.equipment.startingRoll ? { moneyRollId: draft.equipment.startingRoll.id } : {}),
-                ...(draft.attributeSelection.rolled ? { attributeRollId: draft.attributeSelection.rolled.id } : {}) },
+                ...(draft.attributeSelection.rolled ? { attributeRollId: draft.attributeSelection.rolled.id } : {}),
+                ...(draft.raceSelection.randomId ? { duendeRollId: draft.raceSelection.randomId } : {}) },
             [CHARACTER_SCHOOLS_FLAG]: spellSchools,
             [CLASS_DECISIONS_FLAG]: classDecisions,
             ...(draft.devotionEnergy ? { [DEVOTION_ENERGY]: draft.devotionEnergy } : {}),
@@ -1173,7 +1233,7 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
             tracos: { tamanho: size, profArmas: { value: [...new Set([...profile.weapons, ...skillsGranted.weapons])],
                 custom: [...new Set([...profile.namedWeapons, ...skillsGranted.namedWeapons, ...(deserter ? ["Espada bastarda"] : [])])].join("; ") },
                 profArmaduras: { value: [...new Set([...profile.armor, ...skillsGranted.armor, ...(deserter ? ["esc"] : [])])] } },
-        }, items: [raceItem, ...classes], effects: ageEffect(band),
+        }, items: [raceItem, ...classes], effects,
     };
     return { actorSource, grants, deityItem };
 }
@@ -1189,10 +1249,10 @@ function skillTraining(trained: Set<string>): Record<string, unknown> {
     return updates;
 }
 
-function predictedDefense(assembly: CharacterAssembly, trained: Set<string>, aspiranteAttribute: string): number | undefined {
+export function previewCharacter(assembly: CharacterAssembly, updates: Record<string, unknown>, aspiranteAttribute = ""): CharacterActor | undefined {
     try {
         const { actorSource, grants, deityItem } = structuredClone(assembly);
-        const id = randomID();
+        const id = String(actorSource._id ?? randomID());
         if (deityItem) {
             deityItem._id ??= randomID();
             grants.push(deityItem);
@@ -1209,12 +1269,11 @@ function predictedDefense(assembly: CharacterAssembly, trained: Set<string>, asp
         if (aspirante) actorSource.effects.push(buildAspiranteAE(aspiranteAttribute, `Actor.${id}.Item.${aspirante._id}`));
         const ActorClass = actorClass();
         const preview = new ActorClass({ ...actorSource, _id: id, items: [...actorSource.items, ...grants] }, { temporary: true });
-        if (trained.size) preview.updateSource(skillTraining(trained));
+        preview.updateSource(updates);
         preview.reset();
-        const defense = preview.system?.attributes?.defesa?.value;
-        return Number.isFinite(defense) ? defense : undefined;
+        return preview;
     } catch (error) {
-        warn("Criador: não foi possível calcular a Defesa prevista", error);
+        warn("Não foi possível calcular a prévia da ficha", error);
         return undefined;
     }
 }

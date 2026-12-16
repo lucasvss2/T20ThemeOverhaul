@@ -3,7 +3,8 @@ import { walk } from "@/character-builder/dialog";
 import { allowedGolemEnergy, golemAttribute, golemMovement, golemSize } from "@/character-builder/golem-rules";
 import { minorDeities } from "@/divindades/minor-catalog";
 import { CharacterCatalog } from "@/character-builder/catalog";
-import { powerOptions } from "@/character-builder/choices";
+import { powerCandidates, powerOptions } from "@/character-builder/choices";
+import { WYNLLA_ORIGINS } from "@/atlas/wynlla-rules";
 
 describe("etapas obrigatórias do criador", () => {
     it("não conclui quando o jogador volta do primeiro painel aplicável", async () => {
@@ -47,4 +48,13 @@ it("mostra poderes de magia sem requisitos impressos como indisponíveis para n�
     const choices = (name: string) => powerOptions(catalog, name, 2, 2, new Set(), {}, new Set());
     expect(choices("Guerreiro")[0].restriction).toBe("Requer uma classe que permita lançar magias.");
     expect(choices("Bardo")[0].restriction).toBeUndefined();
+});
+
+it("reserva Presente de Wynlla às origens do Atlas, mesmo para um conjurador arcano", () => {
+    const catalog = new CharacterCatalog();
+    catalog.entries.set("wynlla", { uuid: "wynlla", name: "Presente de Wynlla", category: "geral", subtype: "Magia", type: "poder", source: "Atlas de Arton", system: {} });
+    expect(powerCandidates(catalog, "Arcanista", () => true)).toEqual([]);
+    expect(WYNLLA_ORIGINS.has("soldado")).toBe(true);
+    expect(WYNLLA_ORIGINS.has("charlatao")).toBe(false);
+    expect(WYNLLA_ORIGINS.has("personalizada")).toBe(false);
 });

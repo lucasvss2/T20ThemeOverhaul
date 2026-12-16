@@ -5,6 +5,7 @@ import { KOBOLD_TALENTS } from "./class-power-access";
 import { escapeHtml, select, step, type Option, type Step } from "./dialog";
 import { ATTRIBUTE_KEYS, ATTRIBUTES, normalize, type Attribute } from "./rules";
 import { raceGrants } from "./race-options";
+import { warn } from "@/utils/logging";
 
 const NATURES = ["Natureza Animal", "Natureza Vegetal", "Natureza Mineral"];
 const SIZES = ["Duende Minúsculo", "Duende Pequeno", "Duende Médio", "Duende Grande"];
@@ -35,6 +36,7 @@ export interface RaceSelection {
     animal?: string;
     dons?: string[];
     random?: boolean;
+    randomId?: string;
     presents?: string[];
     affinity?: string;
     curse?: string;
@@ -121,6 +123,128 @@ async function distinctRoll(sides: number, amount: number): Promise<number[]> {
     return [...results];
 }
 
+const DUENDE_ROLL = "pendingDuendeRoll";
+type DuendeRoll = { randomId: string; nature: string; size: string; dons: Attribute[]; presents: string[] };
+type RollUser = FoundryUser & {
+    getFlag(scope: string, key: string): unknown;
+    setFlag(scope: string, key: string, value: unknown): Promise<unknown>;
+    unsetFlag(scope: string, key: string): Promise<unknown>;
+};
+const rollUser = () => game.user as RollUser | null;
+
+function pendingDuendeRoll(user = rollUser()): DuendeRoll | undefined {
+    const roll = user?.getFlag(MODULE_ID, DUENDE_ROLL) as DuendeRoll | undefined;
+    if (!roll) return;
+    const used = game.actors?.contents?.some(actor => {
+        const creation = actor.flags?.[MODULE_ID]?.characterCreation as { duendeRollId?: string; ready?: boolean } | undefined;
+        return creation?.ready && creation.duendeRollId === roll.randomId;
+    });
+    if (!used) return roll;
+}
+
+const duendeRollLock = (userId = game.user?.id) => `${MODULE_ID}:duende-roll:${userId}`;
+let drawingDuende: Promise<DuendeRoll> | undefined;
+function drawDuende(): Promise<DuendeRoll> {
+    if (drawingDuende) return drawingDuende;
+    const draw = async () => {
+        const pending = pendingDuendeRoll();
+        if (pending) return pending;
+        const [[nature], [size], dons, presents] = await Promise.all([distinctRoll(3, 1), distinctRoll(4, 1), distinctRoll(6, 2), distinctRoll(12, 3)]);
+        const outcome = { randomId: randomID(), nature: NATURES[nature], size: SIZES[size], dons: dons.map(i => ATTRIBUTE_KEYS[i]), presents: presents.map(i => PRESENTS[i]) };
+        await rollUser()?.setFlag(MODULE_ID, DUENDE_ROLL, outcome);
+        return outcome;
+    };
+    drawingDuende = Promise.resolve(navigator.locks ? navigator.locks.request(duendeRollLock(), draw) : draw()).finally(() => { drawingDuende = undefined; });
+    return drawingDuende;
+}
+
+let finishingDuende = false;
+export async function finishDuendeRoll(id: string, create: () => Promise<void>): Promise<void> {
+    const finish = async () => {
+        if (finishingDuende || pendingDuendeRoll()?.randomId !== id) throw new Error("O resultado de Sonhos Malucos já foi usado. Abra o criador novamente.");
+        finishingDuende = true;
+        try {
+            await create();
+            await rollUser()?.unsetFlag(MODULE_ID, DUENDE_ROLL).catch(error => warn("Não foi possível limpar o sorteio de Sonhos Malucos já usado", error));
+        } finally { finishingDuende = false; }
+    };
+    await (navigator.locks ? navigator.locks.request(duendeRollLock(), finish) : finish());
+}
+
+export async function resetDuendeRoll(): Promise<void> {
+    if (!game.user?.isGM) return;
+    const players = (game.users?.contents as RollUser[] | undefined ?? []).filter(player => !player.isGM && pendingDuendeRoll(player));
+    if (!players.length) { ui.notifications.info("Nenhum jogador tem um sorteio de Sonhos Malucos pendente."); return; }
+    let selected = "";
+    const action = await step({ title: "Resetar Sonhos Malucos", confirm: "Resetar sorteio",
+        content: select("duendePlayer", "Jogador", players.map(player => ({ value: player.id, label: player.name })), "", { required: true }),
+        save(data) { selected = String(data.get("duendePlayer") ?? ""); },
+        validate() { if (!players.some(player => player.id === selected)) return "Selecione um jogador."; },
+    });
+    if (action !== "next" || !game.user?.isGM) return;
+    const player = players.find(player => player.id === selected)!;
+    const reset = async () => {
+        if (!pendingDuendeRoll(player)) return;
+        await player.unsetFlag(MODULE_ID, DUENDE_ROLL);
+        ui.notifications.info(`Sonhos Malucos de ${player.name} foi liberado para um novo sorteio.`);
+    };
+    await (navigator.locks ? navigator.locks.request(duendeRollLock(player.id), reset) : reset());
+}
+
+function lockedDuendeCards(field: string, label: string, options: CardOption[], sorted: string[]) {
+    return `<p data-duende-locked>Resultado de Sonhos Malucos</p>${cardPicker(field, label,
+        options.filter(option => sorted.includes(option.value)), { selected: sorted, limit: sorted.length }, false, true)}`;
+}
+
+function duendeRollError(draft: RaceSelection): string | undefined {
+    if (draft.random && draft.randomId !== pendingDuendeRoll()?.randomId) return "O sorteio foi resetado pelo mestre. Reabra o criador para sortear novamente.";
+}
+
+function duendeNatureStep(entry: CatalogEntry, draft: RaceSelection, options: CardOption[], back: boolean) {
+    const pending = pendingDuendeRoll();
+    if (pending) Object.assign(draft, pending, { random: true });
+    const summary = () => [draft.nature, draft.size, draft.dons?.map(key => ATTRIBUTES[key as Attribute]).join(" e "), draft.presents?.join(", ")].filter(Boolean).join(" · ");
+    let drawing = false;
+    return step({ title: "Criar personagem · Natureza do Duende", back,
+        content: `${draft.random ? lockedDuendeCards("natureLocked", "Natureza", options, [draft.nature!]) : ""}
+            <div data-duende-choice${draft.random ? " hidden" : ""}>${cardPicker("nature", "Natureza", options, draft.nature ?? "")}
+            <button type="button" data-duende-random>Sortear Sonhos Malucos (+2 PM)</button></div>
+            <p role="status" data-duende-result>${draft.random ? escapeHtml(summary()) : ""}</p>`,
+        setup(root) {
+            const cleanup = wireCardPickers(root);
+            const button = root.querySelector<HTMLButtonElement>("[data-duende-random]")!;
+            const result = root.querySelector<HTMLElement>("[data-duende-result]")!;
+            button.addEventListener("click", async () => {
+                if (draft.random || drawing) return;
+                drawing = true;
+                button.disabled = true;
+                try {
+                    Object.assign(draft, await drawDuende(), { random: true });
+                    if (!root.isConnected) return;
+                    const focused = button === document.activeElement;
+                    root.querySelector<HTMLElement>("[data-duende-choice]")!.hidden = true;
+                    result.textContent = summary();
+                    if (focused) root.querySelector<HTMLElement>("[data-builder-action=next]")?.focus();
+                } catch (error) {
+                    warn("Falha ao sortear Sonhos Malucos", entry.name, error);
+                    result.textContent = "O sorteio falhou. Tente novamente.";
+                } finally {
+                    drawing = false;
+                    button.disabled = Boolean(draft.random);
+                }
+            });
+            return cleanup;
+        },
+        save(data) { if (!draft.random && !drawing) draft.nature = String(data.get("nature") ?? ""); },
+        validate() {
+            if (drawing) return "Aguarde o resultado de Sonhos Malucos.";
+            const reset = duendeRollError(draft);
+            if (reset) return reset;
+            if (!NATURES.includes(draft.nature ?? "")) return "Escolha a natureza do duende.";
+        },
+    });
+}
+
 export function raceSteps(catalog: CharacterCatalog, race: () => CatalogEntry, state: () => RaceSelection): Step[] {
     const when = (name: string, show: (back: boolean, selection: RaceSelection, entry: CatalogEntry) => ReturnType<Step["show"]>): Step => ({
         show: back => raceKey(race()) === name ? show(back, state(), race()) : Promise.resolve("skip"),
@@ -129,52 +253,29 @@ export function raceSteps(catalog: CharacterCatalog, race: () => CatalogEntry, s
     const spells = (predicate: (entry: CatalogEntry) => boolean): CardOption[] => [...new Map(catalog.list(predicate)
         .map(entry => [normalize(entry.name), entry])).values()].map(entry => entryCard({ value: entry.uuid, label: entry.name, source: entry.source }, entry));
     return [
-        when("duende", (back, draft, entry) => step({
-            title: "Criar personagem · Natureza do Duende", back,
-            content: `${cardPicker("nature", "Natureza", powers(entry, NATURES), draft.nature ?? "")}
-                <button type="button" data-duende-random>Sortear Sonhos Malucos (+2 PM)</button>
-                <p role="status" data-duende-result>${draft.random ? "Sonhos Malucos sorteados." : ""}</p>`,
-            setup(root) {
-                const clean = wireCardPickers(root);
-                const button = root.querySelector<HTMLButtonElement>("[data-duende-random]")!;
-                const result = root.querySelector("[data-duende-result]")!;
-                root.addEventListener("change", event => {
-                    if ((event.target as HTMLInputElement).name === "nature") { draft.random = false; result.textContent = ""; }
-                });
-                button.addEventListener("click", async () => {
-                    button.disabled = true;
-                    try {
-                        const [[nature], [size], dons, presents] = await Promise.all([distinctRoll(3, 1), distinctRoll(4, 1), distinctRoll(6, 2), distinctRoll(12, 3)]);
-                        const input = [...root.querySelectorAll<HTMLInputElement>("[name=nature]")].find(option => option.value === NATURES[nature]);
-                        if (!root.isConnected || !input) return;
-                        input.checked = true;
-                        Object.assign(draft, { random: true, nature: NATURES[nature], size: SIZES[size],
-                            dons: dons.map(i => ATTRIBUTE_KEYS[i]), presents: presents.map(i => PRESENTS[i]) });
-                        result.textContent = `${draft.nature} · ${draft.size} · ${draft.dons?.map(key => ATTRIBUTES[key as Attribute]).join(" e ")} · ${draft.presents?.join(", ")}`;
-                    } finally { button.disabled = false; }
-                });
-                return clean;
-            },
-            save(data) { draft.nature = String(data.get("nature") ?? ""); },
-            validate() { if (!NATURES.includes(draft.nature ?? "")) return "Escolha a natureza do duende."; },
-        })),
-        when("duende", (back, draft, entry) => draft.random ? Promise.resolve("skip") : chooseCards("Tamanho do Duende", "size", "Tamanho", powers(entry, SIZES), draft.size ?? "", ([size]) => { draft.size = size; }, back)),
+        when("duende", (back, draft, entry) => duendeNatureStep(entry, draft, powers(entry, NATURES), back)),
+        when("duende", (back, draft, entry) => draft.random ? step({ title: "Criar personagem · Tamanho do Duende", back, setup: wireCardPickers,
+            content: lockedDuendeCards("size", "Tamanho", powers(entry, SIZES), [draft.size!]), validate: () => duendeRollError(draft),
+        }) : chooseCards("Tamanho do Duende", "size", "Tamanho", powers(entry, SIZES), draft.size ?? "", ([size]) => { draft.size = size; }, back)),
         when("duende", (back, draft) => {
             const animal = draft.nature === NATURES[0];
-            if (draft.random && !animal) return Promise.resolve("skip");
             const attributes = ATTRIBUTE_KEYS.map(value => ({ value, label: ATTRIBUTES[value] }));
             return step({ title: "Criar personagem · Dons do Duende", back,
-                content: (draft.random ? "" : cardPicker("dons", "Dons de +1", attributes, { selected: draft.dons ?? [], limit: 2 }))
+                content: (draft.random ? lockedDuendeCards("dons", "Dons de +1", attributes, draft.dons ?? [])
+                    : cardPicker("dons", "Dons de +1", attributes, { selected: draft.dons ?? [], limit: 2 }))
                     + (animal ? select("animal", "Bônus de Natureza Animal (+1)", attributes, draft.animal ?? "", { required: true }) : ""),
                 setup: wireCardPickers,
                 save(data) { if (!draft.random) draft.dons = data.getAll("dons").map(String); draft.animal = animal ? String(data.get("animal") ?? "") : ""; },
                 validate() {
                     if (new Set(draft.dons).size !== 2) return "Escolha dois Dons em atributos diferentes.";
                     if (animal && !attributes.some(option => option.value === draft.animal)) return "Escolha o bônus de Natureza Animal.";
+                    return duendeRollError(draft);
                 },
             });
         }),
-        when("duende", (back, draft, entry) => draft.random ? Promise.resolve("skip") : chooseCards("Presentes de Magia e de Caos", "presents", "Presentes", powers(entry, PRESENTS),
+        when("duende", (back, draft, entry) => draft.random ? step({ title: "Criar personagem · Presentes de Magia e de Caos", back, setup: wireCardPickers,
+            content: lockedDuendeCards("presents", "Presentes", powers(entry, PRESENTS), draft.presents ?? []), validate: () => duendeRollError(draft),
+        }) : chooseCards("Presentes de Magia e de Caos", "presents", "Presentes", powers(entry, PRESENTS),
             { selected: draft.presents ?? [], limit: 3 }, ids => { draft.presents = ids; }, back)),
         when("duende", (back, draft, entry) => !draft.presents?.includes(PRESENTS[0]) ? Promise.resolve("skip")
             : chooseCards("Afinidade Elemental", "affinity", "Afinidade", powers(entry, AFFINITIES), draft.affinity ?? "", ([id]) => { draft.affinity = id; }, back)),
@@ -320,9 +421,6 @@ export function configureRacialItem(item: ItemSource, selection: RaceSelection, 
 export function configureRaceItem(race: ItemSource, selection: RaceSelection) {
     if (!Object.keys(selection).length) return;
     (race.flags ??= {})[MODULE_ID] = { ...race.flags[MODULE_ID], [RACE_CREATION_FLAG]: selection };
-    if (selection.random && normalize(race.name) === "duende") {
-        addEffect(race, "Sonhos Malucos", [{ key: "system.attributes.pm.bonus.total", value: "2", mode: 2 }]);
-    }
 }
 
 export async function racialSpells(catalog: CharacterCatalog, race: CatalogEntry, selection: RaceSelection, known: ItemSource[]): Promise<ItemSource[]> {

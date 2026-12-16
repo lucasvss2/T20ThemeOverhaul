@@ -23,6 +23,14 @@ function config(): UpgradeConfig {
     return (CONFIG as unknown as { T20?: UpgradeConfig }).T20 ?? {};
 }
 
+export function equipmentUpgradeLabels(item: ItemSource): string[] {
+    const cfg = config();
+    const names = { ...cfg.itemUpgrades, ...cfg.weaponUpgrades, ...cfg.armorUpgrades, ...cfg.shieldUpgrades,
+        ...cfg.esotericUpgrades, ...cfg.toolUpgrades, ...cfg.specialMaterials };
+    return Object.values(item.system.upgrades ?? {}).filter((key): key is string => typeof key === "string" && Boolean(names[key]))
+        .map(key => game.i18n.localize(names[key]));
+}
+
 // Jogo do Ano, tabelas 3-7 e 3-9. Materiais contam como uma melhoria.
 const improvementPrices = [0, 300, 3000, 9000, 18000];
 const materials = ["ruby-steel", "adamant", "everlasting-ice", "dark-wood", "red-matter", "mithril"];

@@ -13,6 +13,7 @@ import { setupMinorDevotion } from "@/divindades/minor-runtime";
 import { setupClassComplicationPowers } from "./complications";
 import { setupAlmaLivreSelection } from "./alma-livre";
 import { setupGolemRuntime } from "./golem-runtime";
+import { resetDuendeRoll } from "./race-steps";
 
 function report(error: unknown): void {
     warn("Criador de personagens", error);
@@ -70,6 +71,9 @@ export function setupCharacterBuilder(): void {
     });
     registerSkillAction({ id: "t20-character-reset-money-roll", label: "Resetar rolagem de dinheiro", icon: "fa-solid fa-rotate-left", isVisible: () => Boolean(game.user?.isGM),
         onClick: () => resetPlayerStartingMoney().catch(report),
+    });
+    registerSkillAction({ id: "t20-character-reset-duende-roll", label: "Resetar Sonhos Malucos", icon: "fa-solid fa-dice", isVisible: () => Boolean(game.user?.isGM),
+        onClick: () => resetDuendeRoll().catch(report),
     });
     registerSkillAction({ id: "t20-character-level-up", label: "Level UP!!!", icon: "fa-solid fa-circle-up", isVisible: () => Boolean(game.user?.isGM),
         onClick: () => notifyLevelUp().catch(report),

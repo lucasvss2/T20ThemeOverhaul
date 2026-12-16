@@ -90,7 +90,7 @@ export function golemSteps(catalog: CharacterCatalog, race: () => CatalogEntry, 
         when((back, choice, kind) => {
             if (kind === "mashin") { choice.chassis = "mashin"; choice.size = "med"; return Promise.resolve("skip"); }
             const options = (Object.entries(GOLEM_CHASSIS) as [GolemChassis, typeof GOLEM_CHASSIS[GolemChassis]][])
-                .map(([value, chassi]) => ({ value, label: chassi.name, source: chassisSource(value),
+                .map(([value, chassi]) => ({ value, label: chassi.name, source: chassisSource(value), powerType: "racial",
                     description: `${chassisAttributeText(value)}\n\n${chassi.description}`,
                     restriction: chassisEntry(catalog, value) ? undefined : "O documento deste chassi não está disponível no catálogo." }));
             return cards("Chassi do Golem", "Chassi", "golemChassis", options, choice.chassis ?? "", ([id]) => {
@@ -108,7 +108,7 @@ export function golemSteps(catalog: CharacterCatalog, race: () => CatalogEntry, 
             { selected: choice.attributes ?? [], limit: 2 }, ids => { choice.attributes = ids as Attribute[]; }, back)),
         when((back, choice) => cards("Fonte de Energia do Golem", "Fonte de energia", "golemEnergy",
             (Object.entries(GOLEM_ENERGIES) as [GolemEnergy, typeof GOLEM_ENERGIES[GolemEnergy]][]).map(([value, energy]) => ({
-                value, label: energy.name, source: AWAKENED_GOLEM_SOURCE, description: energy.description,
+                value, label: energy.name, source: AWAKENED_GOLEM_SOURCE, description: energy.description, powerType: "racial",
                 restriction: allowedGolemEnergy(choice.chassis, value) && energyEntry(catalog, value) ? undefined : "Fonte indisponível para este chassi.",
             })), choice.energy ?? "", ([id]) => {
                 choice.energy = id as GolemEnergy;

@@ -68,6 +68,7 @@ export interface StepOptions {
     confirm?: string;
     width?: number;
     back?: boolean;
+    backLabel?: string;
     close?: string;
     setup?: (root: HTMLElement) => void | (() => void);
     save?: (data: FormData) => void;
@@ -81,14 +82,14 @@ export async function step(options: StepOptions): Promise<"next" | "back" | "clo
         let cleanup: void | (() => void);
         // One form is owned by the Foundry dialog. Inline buttons let validation
         // keep the window and all inputs open until the step is complete.
-        const { DialogV2 } = foundry.applications.api;
+        const { DialogV2, ApplicationV2 } = foundry.applications.api;
         void DialogV2.wait({
             classes: ["t20-character-builder"],
             window: { title: options.title, resizable: true },
             position: { width: Math.min(window.innerWidth - 20, options.width ?? 660) },
             content: `<section class="builder-body">${options.content}<p class="builder-error" role="alert" hidden></p>
                 <nav class="builder-actions" aria-label="Ações da etapa">
-                    ${options.back ? '<button type="button" data-builder-action="back">Voltar</button>' : ""}
+                    ${options.back ? `<button type="button" data-builder-action="back">${escapeHtml(options.backLabel ?? "Voltar")}</button>` : ""}
                     <button type="button" data-builder-action="closed">${escapeHtml(options.close ?? "Cancelar")}</button>
                     <button type="button" class="builder-primary" data-builder-action="next">${escapeHtml(options.confirm ?? "Próximo")}</button>
                 </nav></section>`,
@@ -97,7 +98,8 @@ export async function step(options: StepOptions): Promise<"next" | "back" | "clo
             close: () => { cleanup?.(); resolve(action); },
             render: (_event, app) => {
                 const root = app.element;
-                (app as typeof app & { bringToFront?(): void }).bringToFront?.();
+                const windowApp = app as typeof app & { bringToFront?(): void; setPosition?(position: { zIndex: number }): void };
+                windowApp.bringToFront?.();
                 const form = root.querySelector("form");
                 if (!form) {
                     reject(new Error("A janela do Foundry não disponibilizou um formulário."));
@@ -105,15 +107,39 @@ export async function step(options: StepOptions): Promise<"next" | "back" | "clo
                     return;
                 }
                 const picker = root.querySelector(".builder-body")?.querySelectorAll(":scope > .builder-card-picker");
-                const resize = new ResizeObserver(() => root.toggleAttribute("data-builder-tall",
-                    picker?.length === 1 && root.style.height !== "" && root.style.height !== "auto"));
+                let frame = 0;
+                const restoreLayer = () => {
+                    if (frame) return;
+                    frame = requestAnimationFrame(() => {
+                        frame = 0;
+                        if (!root.isConnected) return;
+                        const layer = (element: Element) => Number(getComputedStyle(element).zIndex) || 0;
+                        const current = layer(root);
+                        const windows = [...document.querySelectorAll(".application, .window-app")].filter(element => element !== root);
+                        if (windows.some(element => !element.matches(".sheet.actor") && layer(element) > current)) return;
+                        const highestSheet = Math.max(0, ...windows.filter(element => element.matches(".sheet.actor")).map(layer));
+                        if (highestSheet < current) return;
+                        const stack = ApplicationV2 as typeof ApplicationV2 & { _maxZ: number };
+                        const zIndex = Math.max(stack._maxZ, highestSheet) + 1;
+                        stack._maxZ = zIndex;
+                        windowApp.bringToFront?.();
+                        if (layer(root) <= highestSheet) windowApp.setPosition?.({ zIndex });
+                    });
+                };
+                const resize = new ResizeObserver(() => {
+                    root.toggleAttribute("data-builder-tall", picker?.length === 1 && root.style.height !== "" && root.style.height !== "auto");
+                    restoreLayer();
+                });
                 resize.observe(root);
+                const sheetHook = Hooks.on("renderActorSheet", restoreLayer);
                 wireControls(root);
                 const teardown = options.setup?.(root);
-                cleanup = () => { resize.disconnect(); teardown?.(); };
+                cleanup = () => { resize.disconnect(); Hooks.off("renderActorSheet", sheetHook); cancelAnimationFrame(frame); teardown?.(); };
                 const error = root.querySelector<HTMLElement>(".builder-error")!;
                 form.addEventListener("input", () => { error.hidden = true; });
+                let closing = false;
                 function advance(target: "next" | "back" | "closed"): void {
+                    if (closing) return;
                     error.hidden = true;
                     const data = new FormData(form!);
                     options.save?.(data);
@@ -124,6 +150,7 @@ export async function step(options: StepOptions): Promise<"next" | "back" | "clo
                         return;
                     }
                     action = target;
+                    closing = true;
                     void app.close();
                 }
                 root.querySelector(".builder-actions")?.addEventListener("click", event => {

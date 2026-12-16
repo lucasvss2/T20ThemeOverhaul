@@ -5,7 +5,6 @@ import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOptio
 import { escapeHtml, step } from "./dialog";
 import { raceGrants } from "./race-options";
 import { normalize } from "./rules";
-import { canCastArcaneClass, isWynllaPower } from "@/atlas/wynlla-rules";
 
 export interface AncestryBenefit {
     choice?: string;
@@ -61,8 +60,7 @@ export async function ancestryBenefitStep(race: CatalogEntry, selection: Ancestr
         ...context.skills.map(skill => ({ value: `skill:${skill.value}`, label: `Treino em ${skill.label}`, source: "Perícia",
             group: "skill", restriction: check(`skill:${skill.value}`, new Set()) })),
         ...powers.map(entry => ({ ...entryCard({ value: entry.uuid, label: entry.name, source: entry.source }, entry),
-            restriction: check(entry.uuid, new Set()) ?? (isWynllaPower(entry) && (!context.canCast || !canCastArcaneClass(context.className))
-                ? "Requer uma magia arcana de 1º círculo." : undefined) }))];
+            restriction: check(entry.uuid, new Set()) }))];
     return pick(title, "ancestryBenefit", "Benefício racial", options, selection.choice, id => {
         selection.choice = id;
         if (id !== DONOR) { delete selection.donor; delete selection.power; }

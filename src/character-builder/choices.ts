@@ -1,7 +1,7 @@
 import { CharacterCatalog, type CatalogEntry } from "./catalog";
 import { checkboxes, escapeHtml, select, step, walk, type Option, type Step } from "./dialog";
 import { ATTRIBUTE_KEYS, ATTRIBUTES, CLASS_ABILITIES, canAdvanceClass, classCanCastSpells, classPowerGroup, isPlayerClass, levelPowerGroups, normalize, spellAllowance, startingClassSkills } from "./rules";
-import { canCastArcaneClass, isWynllaPower } from "@/atlas/wynlla-rules";
+import { isWynllaPower } from "@/atlas/wynlla-rules";
 import { SCHOOLS, validSchools } from "./spell-schools";
 import { cardPicker, descriptionText, entryCard, wireCardPickers, type CardOption } from "./cards";
 import { classDecisionItems, classDecisionSteps, classDecisionTraining, EMPTY_CLASS_DECISIONS, lineageName, lineageUpgrade, recordedClassDecisions, type ClassDecisions } from "./class-decisions";
@@ -111,7 +111,7 @@ export function powerCandidates(catalog: CharacterCatalog, className: string, av
     const entries = catalog.list(entry => {
         if (entry.type !== "poder" || entry.flags?.["t20-theme-overhaul"]?.divindade || /^linhagem .+ (basica|aprimorada|superior)$/.test(normalize(entry.name)) || /\.(?:habilidades-ameacas|habilidades-de-criaturas|parceiros(?:-bestiario)?|distincoes|poderes-distincao)\.Item\./i.test(entry.uuid) || !available(entry)) return false;
         const group = normalize(entry.subtype);
-        if (attributeIncreaseVariant(entry.name)) return false;
+        if (attributeIncreaseVariant(entry.name) || isWynllaPower(entry)) return false;
         if (isAttributeIncrease(entry)) return !!className && entry.category === "classe" && group === "geral";
         const isGeneral = entry.category === "geral" && (generalGroups.has(group) || entry.uuid.startsWith("Item.") && !["parceiros", "divindade", "complicacao"].includes(group));
         return isGeneral || entry.category === "classe" && [normalize(className), classPowerGroup(className)].includes(group);
@@ -279,7 +279,6 @@ export async function chooseLevel(args: {
     attrs: Record<string, number>;
     trained: Set<string>;
     title: string;
-    canCastArcane?: boolean;
     divineCircle?: number;
     schools?: Readonly<Record<string, string[]>>;
     decisions?: Readonly<Record<string, ClassDecisions>>;
@@ -295,6 +294,7 @@ export async function chooseLevel(args: {
     lockPhysical?: boolean;
     draft?: LevelChoice;
     onSave?(choice: LevelChoice): void;
+    review?(choice: LevelChoice, back: boolean): ReturnType<Step["show"]>;
     close?: string;
 }): Promise<LevelChoice | null> {
     const { catalog, title, level, classCounts, attrs, devotion } = args;
@@ -512,7 +512,6 @@ export async function chooseLevel(args: {
             const spells = casting && count ? spellList(entry => matchesSpell(entry, casting), choice.automaticSpells) : [];
             const spellOptions = spellCards(spells);
             const required = (args.requiredSpells ?? []).filter(id => !choice.automaticSpells?.includes(id));
-            const eligibleForWynlla = args.canCastArcane || canCastArcaneClass(className()) && spells.some(spell => Number(spell.system.circulo) === 1);
             const groups = levelPowerGroups(className(), classLevel(), pathName());
             const learned = powerKnown();
             const trained = new Set([...args.trained, ...classDecisionTraining(catalog, choice)]);
@@ -524,7 +523,6 @@ export async function chooseLevel(args: {
                     return kind === "focus" ? "Requer uma magia que ainda possa receber Foco." : "Requer Foco em uma magia conhecida.";
                 }
                 const name = normalize(entry.name);
-                if (isWynllaPower(entry) && !eligibleForWynlla) return "Requer uma magia arcana de 1º círculo.";
                 if (name.startsWith("conhecimento magico") && !casting) return "Requer que a classe deste nível conceda a habilidade de lançar magias.";
                 if (name !== "heranca aprimorada" && name !== "heranca superior") return;
                 if (pathName() !== "feiticeiro" || !lineageUpgrade(catalog, lineage(), name)) return "Requer uma linhagem de Feiticeiro compatível.";
@@ -582,7 +580,7 @@ export async function chooseLevel(args: {
             return step({ title: title + " · Escolhas do nível", close, back,
                 confirm: extraSpell() || extraPower()?.options.some(option => !option.restriction) || powers.some(power =>
                     normalize(power.name).startsWith("conhecimento magico") || normalize(power.name) === ALMA_LIVRE
-                    || isSchoolSpecialist(power) || isSchoolMaster(power) || spellPowerKind(power)
+                    || args.review || isSchoolSpecialist(power) || isSchoolMaster(power) || spellPowerKind(power)
                     || classPowerGrant(power.name, className(), classLevel(), level)) ? "Próximo" : "Concluir escolhas",
                 content: content || "<p>As habilidades automáticas serão incluídas na ficha.</p>",
                 setup(root) {
@@ -667,7 +665,7 @@ export async function chooseLevel(args: {
         { show: async back => {
             const bonus = extraSpell();
             if (!bonus) { delete choice.bonusSpell; return "skip"; }
-            return step({ title: title + " · " + bonus.label, back, close, confirm: extraPower()?.options.some(option => !option.restriction) || magicPower() ? "Próximo" : "Concluir escolhas",
+            return step({ title: title + " · " + bonus.label, back, close, confirm: args.review || extraPower()?.options.some(option => !option.restriction) || magicPower() ? "Próximo" : "Concluir escolhas",
                 content: cardPicker("bonusSpell", bonus.label, spellCards(bonus.entries), choice.bonusSpell ?? ""), setup: wireCardPickers,
                 save(data) { choice.bonusSpell = value(data, "bonusSpell"); save(); },
                 validate() { if (!bonus.entries.some(entry => entry.uuid === choice.bonusSpell)) return "Escolha uma magia elegível."; },
@@ -679,7 +677,7 @@ export async function chooseLevel(args: {
             const eligible = bonus.options.filter(option => !option.restriction);
             if (!eligible.length) { delete choice.bonusPower; return "skip"; }
             return step({ title: title + " · " + bonus.label, back, close,
-                confirm: magicPower() || eligible.some(({ entry }) => classPowerGrant(entry.name, className(), classLevel(), level)) ? "Próximo" : "Concluir escolhas",
+                confirm: args.review || magicPower() || eligible.some(({ entry }) => classPowerGrant(entry.name, className(), classLevel(), level)) ? "Próximo" : "Concluir escolhas",
                 content: cardPicker("bonusPower", bonus.label, bonus.options.map(({ entry, restriction }) => ({
                     ...entryCard({ value: entry.uuid, label: entry.name, source: entry.source }, entry),
                     restriction,
@@ -710,7 +708,7 @@ export async function chooseLevel(args: {
             if (!magicPower() || !casting) { delete choice.powerSpells; return "skip"; }
             const exclude = [...choice.spells, ...(choice.automaticSpells ?? []), ...(choice.bonusSpell ? [choice.bonusSpell] : [])];
             const spells = spellList(entry => matchesSpell(entry, casting), exclude);
-            return step({ title: title + " · Conhecimento Mágico", back, close, confirm: "Concluir escolhas",
+            return step({ title: title + " · Conhecimento Mágico", back, close, confirm: args.review ? "Próximo" : "Concluir escolhas",
                 content: cardPicker("powerSpell", "Magias de Conhecimento Mágico", spellCards(spells), { selected: choice.powerSpells ?? [], limit: 2 }), setup: wireCardPickers,
                 save(data) { choice.powerSpells = values(data, "powerSpell"); save(); },
                 validate() {
@@ -720,17 +718,25 @@ export async function chooseLevel(args: {
             });
         } },
     );
+    const finalize = () => {
+        if (devotion && !validateDevotion(catalog, devotion, devotionChoice(), className())) throw new Error("Revise a devoção e os poderes concedidos deste nível.");
+        const access = almaLivre();
+        choice.almaLivre = access && almaLivrePower ? { ...access, used: almaLivrePower } : access;
+        choice.castingPath = pathName();
+        const heritage = lineageUpgrade(catalog, lineage(), powerName());
+        const school = catalog.entries.get(choice.milestones?.[2] ?? savedDecisions().milestones?.[2] ?? "");
+        const technique = classKey() === "duelista" && classLevel() === 10 && school
+            ? catalog.list(entry => normalize(entry.subtype) === "duelista" && normalize(entry.name).startsWith("tecnica avancada: escola")
+                && normalize(entry.name).endsWith(normalize(school.name.split(":").at(-1)?.trim() ?? "")))[0] : undefined;
+        choice.additionalAbilities = [heritage?.uuid, technique?.uuid].filter((id): id is string => Boolean(id));
+        return choice;
+    };
+    if (args.review) {
+        const review = args.review;
+        steps.push({ show: back => review(finalize(), back) });
+    }
     if (!await walk(steps)) return null;
-    if (devotion && !validateDevotion(catalog, devotion, devotionChoice(), className())) throw new Error("Revise a devoção e os poderes concedidos deste nível.");
-    const access = almaLivre();
-    if (access) choice.almaLivre = almaLivrePower ? { ...access, used: almaLivrePower } : access;
-    choice.castingPath = pathName();
-    const heritage = lineageUpgrade(catalog, lineage(), powerName());
-    const school = catalog.entries.get(choice.milestones?.[2] ?? savedDecisions().milestones?.[2] ?? "");
-    const technique = classKey() === "duelista" && classLevel() === 10 && school
-        ? catalog.list(entry => normalize(entry.subtype) === "duelista" && normalize(entry.name).startsWith("tecnica avancada: escola")
-            && normalize(entry.name).endsWith(normalize(school.name.split(":").at(-1)?.trim() ?? "")))[0] : undefined;
-    choice.additionalAbilities = [heritage?.uuid, technique ? technique.uuid : undefined].filter((id): id is string => Boolean(id));
+    finalize();
     return choice;
 }
 
