@@ -292,6 +292,15 @@ async function summonSwarm(item: Item, actor: Actor): Promise<void> {
     await ChatMessage.create({ content: `<p>${escapeHtml(actor.name)} invoca ${count} texugos alados.</p>${await dice.render()}` });
 }
 
+const GIANT_FORM = "teldiskanGiant";
+
+async function awakenGiant(item: Item, actor: Actor): Promise<void> {
+    if (!await pay(actor, 3)) return;
+    await replaceEffect(actor, GIANT_FORM, { name: item.name, origin: item.uuid, type: "base", transfer: false,
+        changes: [effectChange("system.atributos.for.value", "1")],
+        flags: { [MODULE_ID]: { [GIANT_FORM]: true, dur: { managed: true, kind: "scene", source: "power" } } } });
+}
+
 async function blessBullets(item: Item, actor: Actor): Promise<void> {
     const supplies = items(actor).filter(ammo => ["equipamento", "consumivel"].includes(ammo.type) && /^balas(?:\b|$)/.test(normalize(ammo.name)));
     const available = Math.min(10, supplies.reduce((total, ammo) => total + Number(ammo.system.qtd ?? 0), 0));
@@ -423,6 +432,7 @@ export function setupMinorActions(): void {
             const key = normalize(this.name);
             if (this.type === "poder" && key === "natureza gloriosa") return oncePerAction(this, () => gloriousForm(this, actor));
             if (this.type === "poder" && key === "revoada de texugos") return oncePerAction(this, () => summonSwarm(this, actor));
+            if (this.type === "poder" && key === "despertar do gigante") return oncePerAction(this, () => awakenGiant(this, actor));
             if (this.type === "poder" && key === "polvora sagrada") return oncePerAction(this, () => blessBullets(this, actor));
             const bullets = this.type === "arma" && this.system.proficiencia === "fogo"
                 && actor.effects?.contents.find(effect => !effect.disabled && Number(powerEffectFlags(effect)?.[BLESSED_BULLETS]) > 0);

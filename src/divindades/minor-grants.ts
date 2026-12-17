@@ -38,7 +38,10 @@ export function normalizeMinorPower(item: ItemSource): void {
     if (!minorSource(item)) return;
     const key = normalize(item.name);
     if (key === "medo verdadeiro" || key === "dominio do medo") item.name = "Domínio do Medo";
-    if (key === "despertar do gigante") item.system.ativacao = { ...item.system.ativacao, execucao: "move", custo: 3 };
+    if (key === "despertar do gigante") {
+        item.system.ativacao = { ...item.system.ativacao, execucao: "move", custo: 3 };
+        item.effects = [];
+    }
     if (key === "revoada de texugos") {
         item.system.subtipo = "Tukala";
         item.system.ativacao = { ...item.system.ativacao, execucao: "move", custo: 3 };
