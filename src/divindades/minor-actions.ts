@@ -31,12 +31,36 @@ interface Actor extends FoundryActor {
     rollPericia(skill: string, options: Record<string, unknown>): Promise<Roll | undefined>;
 }
 type Item = FoundryItem & { actor?: Actor; roll(...options: unknown[]): Promise<unknown>; update(data: Record<string, unknown>): Promise<unknown> };
+interface WeaponCardArgs {
+    createMessage?: boolean;
+    options?: { rolls?: unknown[] };
+}
+interface WeaponCardData extends Record<string, unknown> {
+    flags: Record<string, unknown>;
+}
+type DisplayWeaponCard = (this: Item, args?: WeaponCardArgs) => Promise<unknown>;
 
 const gameActor = (id?: string) => id ? game.actors?.get(id) : undefined;
 const powerKey = (item: Pick<FoundryItem, "name" | "flags">) => String(item.flags?.[MODULE_ID]?.[MINOR_FEATS] ?? normalize(item.name));
 const items = (actor?: FoundryActor) => actor?.items?.contents ?? [];
 const owned = (actor: FoundryActor | undefined, key: string) => items(actor).find(item => item.type === "poder" && powerKey(item) === key);
 const powerEffectFlags = (item?: FoundryItemEffect) => item?.flags?.[MODULE_ID];
+
+function patchDivineSwordChat(proto: { displayCard?: DisplayWeaponCard }): void {
+    const display = proto.displayCard;
+    if (!display) return;
+    proto.displayCard = async function (args) {
+        if (args?.createMessage !== true || !args.options?.rolls || !this.actor?.isOwner
+            || !isDivineSword(this) || !owned(this.actor, SWORD_GOD_POWER_KEY)) return display.call(this, args);
+
+        const card = await display.call(this, { ...args, createMessage: false }) as WeaponCardData;
+        const item = card.flags["tormenta20.itemData"] as { toObject(): Record<string, unknown> };
+        const source = item.toObject();
+        // O Foundry serializa os dados-base da arma. Grave o bônus fixo aqui sem repetir os efeitos de uso.
+        card.flags["tormenta20.itemData"] = { ...source, criticoX: Number(source.criticoX ?? 2) + 1 };
+        return ChatMessage.create(card);
+    };
+}
 
 async function oncePerAction(item: Item, use: () => Promise<unknown>): Promise<unknown> {
     const key = item.uuid ?? `${item.actor?.id}:${item.id}`;
@@ -423,10 +447,14 @@ export function setupMinorActions(): void {
     Hooks.once("ready", () => {
         patchMinorSkillRolls();
         patchGiantManeuvers();
-        const proto = (CONFIG as unknown as { Item?: { documentClass?: { prototype: { roll?: Item["roll"]; rollDamage?: Item["roll"]; getAttackToHit?: (this: Item) => { parts: string[] } | undefined } } } }).Item?.documentClass?.prototype;
+        const proto = (CONFIG as unknown as { Item?: { documentClass?: { prototype: {
+            roll?: Item["roll"]; rollDamage?: Item["roll"]; displayCard?: DisplayWeaponCard;
+            getAttackToHit?: (this: Item) => { parts: string[] } | undefined;
+        } } } }).Item?.documentClass?.prototype;
         const previous = proto?.roll;
         if (!proto || !previous) return;
         patchMinorDamage(proto);
+        patchDivineSwordChat(proto);
         proto.roll = async function (this: Item, ...options: unknown[]) {
             const actor = this.actor;
             if (!actor?.isOwner) return previous.apply(this, options);
