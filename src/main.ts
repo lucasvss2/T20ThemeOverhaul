@@ -8,6 +8,7 @@
  */
 
 import { MODULE_ID, SYSTEM_ID } from "./constants";
+import { effectiveDevotionName, isDevotedTo } from "./divindades/effective-devotion";
 import { setupPowerCombos } from "./power-combos/index";
 import { setupDwarfPowers } from "./anao/index";
 import { setupGuardUpgrade } from "./guarda/index";
@@ -254,6 +255,8 @@ Hooks.once("ready", () => {
             captureActorAnimations,
             cruzadoGrantAlmaGuerreira: grantAlmaGuerreira,
             diagnoseCruzado,
+            effectiveDevotionName,
+            isDevotedTo,
         };
     }
     log("Pronto — overlay cinemático de dados Tormenta20 ativo.");

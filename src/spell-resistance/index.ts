@@ -1,5 +1,6 @@
 import { MODULE_ID } from "@/constants";
 import { carriesStickyCurse, exposeStickyCurse } from "@/divindades/minor-actions";
+import { MARINA_VESSEL_TARGET } from "@/divindades/marina";
 import { fragileBonesDamage } from "@/alchemy/rules";
 import { computeSkillTotal, computeSkillBreakdown } from "@/hidden-test/skills";
 import { getAuraAntimagiaContextForActor } from "@/area-spells/aura-sagrada";
@@ -1829,13 +1830,17 @@ async function processSpellMessage(message: ChatMessage): Promise<void> {
     if (getMsgAuthorId(message) !== game.user?.id) return;
 
     // ── Resolver alvos ────────────────────────────────────────────────────────
-    const tTargets = Array.from(game.user?.targets ?? []);
+    const marinaVessel = message.getFlag(MODULE_ID, MARINA_VESSEL_TARGET);
+    const tTargets = Array.from(game.user?.targets ?? []).filter(token =>
+        !marinaVessel || (token.document as { uuid?: string } | undefined)?.uuid !== marinaVessel);
     let effectiveTargets: FoundryToken[];
 
     if (npcPower?.radius) {
         effectiveTargets = npcPowerTargets(message, npcPower.radius);
     } else if (tTargets.length > 0) {
         effectiveTargets = npcPower?.drain || npcPower?.fearSplash ? tTargets.slice(0, 1) : tTargets;
+    } else if (marinaVessel) {
+        return;
     } else {
         const cvs = canvas as unknown as { tokens?: { controlled?: FoundryToken[] } };
         const controlled = cvs.tokens?.controlled ?? [];

@@ -6,6 +6,7 @@ import { LINHAGEM_DRACONICA_ELEMENT_FLAG } from "@/linhagem-draconica/format";
 import { replacedLineageEffect } from "@/spell-powers/lineage-rules";
 import { legacySpellEffectKind, type LegacySpellPowerEffect } from "./legacy-spell-powers";
 import { halfSpellCost, isBolsaMarker, spellCatalyst, spellCostEffectApplies, spellUpgradeFunding, type SpellDamageRoll } from "./spell-cost-rules";
+import { allowsDevotionEffect, type DevotionCarrier } from "@/divindades/effective-devotion";
 
 interface UpgradeEffect extends LegacySpellPowerEffect {
     id?: string;
@@ -20,11 +21,12 @@ export interface UpgradeSpell {
     type?: string;
     name?: string;
     id?: string;
+    hasAreaTarget?: boolean;
     actor?: unknown;
     flags?: FoundryItem["flags"];
     effects?: { contents: readonly UpgradeEffect[] };
     system?: { escola?: string; tipo?: string; circulo?: number; rolls?: readonly SpellDamageRoll[];
-        resistencia?: { atributo?: string }; ativacao?: { custo?: number } };
+        alvo?: string; resistencia?: { atributo?: string }; ativacao?: { custo?: number } };
     validOnUseEffects?: UpgradeEffect[];
 }
 
@@ -38,6 +40,9 @@ interface SelectedEffect { effect: UpgradeEffect; cost: number; upgrade: boolean
 interface CostPlan { cost: number; discounts: Allowance[]; half: boolean; cantrip: boolean }
 interface CastDiscount { allowances: Allowance[]; quick: boolean; base: number; spellId?: string; plan?: CostPlan; credits?: Map<string, number> }
 const discounts = new Map<string, { evaluate: Discount; scope: DiscountScope; accumulation: Accumulation; source?: DiscountSource }>();
+const actionDiscounts = new Map<string, Discount>();
+const abilityTypes = new Set(["poder", "arma", "equipamento", "consumivel"]);
+const abilityUse = (item: UpgradeSpell) => actionDiscounts.size > 0 && abilityTypes.has(item.type ?? "");
 const preparingCast = new WeakMap<UpgradeSpell, CastDiscount>();
 const castClones = new WeakMap<UpgradeSpell, CastDiscount>();
 const displayNotes = new WeakMap<HTMLElement, HTMLParagraphElement>();
@@ -155,13 +160,20 @@ function actorReduction(item: UpgradeSpell): Allowance[] {
     return amount > 0 ? [{ label: "Redução de PM da ficha", amount, scope: "spell", accumulation: "highest" }] : [];
 }
 
+function actionAllowances(item: UpgradeSpell): Allowance[] {
+    return [...actionDiscounts].flatMap(([label, evaluate]): Allowance[] => {
+        const amount = positiveCost(evaluate(item));
+        return amount ? [{ label, amount, scope: "spell", accumulation: "cumulative" }] : [];
+    });
+}
+
 function planCost(item: UpgradeSpell, base: number, effects: readonly SelectedEffect[]): CostPlan {
     const cantrip = effects.some(entry => entry.cantrip);
     const half = altaArcanaApplies(item) || effects.some(entry => entry.effect.changes?.some(change => change.key === "custo" && change.value === "/2"));
     const total = positiveCost(base) + effects.reduce((sum, entry) => sum + positiveCost(entry.cost), 0);
     if (cantrip || !total) return { cost: 0, discounts: [], half, cantrip };
     const upgrades = effects.reduce((sum, entry) => sum + (entry.upgrade ? positiveCost(entry.cost) : 0), 0);
-    const discounts = selectedDiscounts(total, upgrades, [...nativeDiscounts(effects), ...actorReduction(item), ...available(item)]);
+    const discounts = selectedDiscounts(total, upgrades, [...nativeDiscounts(effects), ...actorReduction(item), ...available(item), ...actionAllowances(item)]);
     const cost = total - sumDiscounts(discounts) + positiveCost(spellManaAdjustment(item));
     return { cost, discounts, half, cantrip };
 }
@@ -180,6 +192,28 @@ function applyCost(item: UpgradeSpell, base: number, effects: readonly SelectedE
     const cast = castClones.get(item);
     if (cast) Object.assign(cast, { plan, credits });
     return { plan, credits };
+}
+
+function abilityPlan(item: UpgradeSpell, nativeCost: number): CostPlan | undefined {
+    if (nativeCost <= 0) return;
+    const modifier = spellManaAdjustment(item);
+    const total = Math.max(1, nativeCost + Math.min(0, modifier));
+    const applied = cappedDiscounts(actionAllowances(item), total - 1);
+    if (applied.length) return { cost: total - sumDiscounts(applied) + Math.max(0, modifier), discounts: applied, half: false, cantrip: false };
+}
+
+function applyAbilityCost(item: UpgradeSpell, nativeCost: number, uses: UseCost[]): void {
+    const plan = abilityPlan(item, nativeCost);
+    const activation = item.system?.ativacao;
+    if (!plan || !activation) return;
+    activation.custo = Math.max(1, plan.cost - spellManaAdjustment(item));
+    const cast = castClones.get(item);
+    if (cast) cast.plan = plan;
+    else appendAbilityDiscountNotes(uses, plan);
+}
+
+function appendAbilityDiscountNotes(uses: UseCost[], plan: CostPlan): void {
+    uses.push(...plan.discounts.map(({ label, amount }) => ({ description: label, cost: -amount, qty: 1 })));
 }
 
 const isAltaArcana = (name: string) => normalize(name) === "alta arcana";
@@ -297,8 +331,16 @@ function dialogForm(app: UseDialog) {
 
 function displayDiscount(item: UpgradeSpell, form: HTMLFormElement): void {
     const total = form.querySelector<HTMLInputElement>(".total-cost .cost");
-    if (!total || item.type !== "magia") return;
+    if (!total || item.type !== "magia" && !abilityUse(item)) return;
     const choices = spellEffectChoices(item);
+    if (item.type !== "magia") {
+        const effects = selectedEffects(item, choices, previewSelection(form));
+        const native = numericCost(item.system?.ativacao?.custo) + effects.reduce((sum, effect) => sum + effect.cost, 0);
+        const plan = abilityPlan(item, native);
+        if (plan || displayNotes.has(form)) total.value = String(plan?.cost ?? (native > 0 ? Math.max(1, native + spellManaAdjustment(item)) : 0));
+        displayDiscountNotes(form, total, plan?.discounts.map(({ label, amount }) => `${label} · −${amount} PM`) ?? []);
+        return;
+    }
     syncSpellEffectChoices(form, choices);
     const effects = selectedEffects(item, choices, previewSelection(form));
     const plan = planCost(item, numericCost(item.system?.ativacao?.custo), effects);
@@ -320,6 +362,10 @@ function displayDiscount(item: UpgradeSpell, form: HTMLFormElement): void {
     });
     if (withBravado < after) labels.push("Bravado Magimarcial · −1 PM");
     if (plan.half && final < withBravado) labels.push(`${altaArcanaApplies(item) ? "Alta Arcana" : "Metade do custo"} · −${withBravado - final} PM`);
+    displayDiscountNotes(form, total, labels);
+}
+
+function displayDiscountNotes(form: HTMLFormElement, total: HTMLInputElement, labels: string[]): void {
     let note = displayNotes.get(form);
     if (!note && !labels.length) return;
     if (!note) {
@@ -354,7 +400,8 @@ function patchCasting(): void {
     if (validEffects?.configurable && validEffects.get) Object.defineProperty(proto, "validOnUseEffects", {
         ...validEffects,
         get(this: UpgradeSpell) {
-            const effects = validEffects.get!.call(this) as UpgradeEffect[];
+            const effects = (validEffects.get!.call(this) as UpgradeEffect[]).filter(effect =>
+                allowsDevotionEffect(this.actor as DevotionCarrier | undefined, effect.name ?? ""));
             if (this.type !== "magia") return effects;
             let selected = false;
             const quick = castClones.get(this)?.quick;
@@ -376,7 +423,7 @@ function patchCasting(): void {
         },
     });
     proto.roll = function (options, ...args) {
-        if (this.type !== "magia") return roll.call(this, options, ...args);
+        if (this.type !== "magia" && !abilityUse(this)) return roll.call(this, options, ...args);
         const allowances = available(this);
         // O clone da conjuração é criado antes do primeiro await e pode perder o ID da magia conhecida.
         preparingCast.set(this, { allowances, quick: options?.configureDialog === false, base: numericCost(this.system?.ativacao?.custo), spellId: this.id });
@@ -396,10 +443,11 @@ function patchCasting(): void {
         // applyOnUseEffects chama este método depois de somar os efeitos ativos.
         const cast = castClones.get(this);
         if (cast?.quick) {
-            const choices = spellEffectChoices(this);
-            const effects = selectedEffects(this, choices, quickSelection(this, choices));
             cast.quick = false;
-            applyCost(this, cast.base, effects);
+            if (this.type === "magia") {
+                const choices = spellEffectChoices(this);
+                applyCost(this, cast.base, selectedEffects(this, choices, quickSelection(this, choices)));
+            } else applyAbilityCost(this, numericCost(this.system?.ativacao?.custo), []);
         }
         return prepareFinalAttributes.apply(this, args);
     };
@@ -424,10 +472,18 @@ function patchCasting(): void {
         }
         return usage;
     };
-    if (displayCard) proto.displayCard = function (args) {
+    if (displayCard) proto.displayCard = async function (args) {
         const cast = castClones.get(this);
         const options = args?.options;
         const plan = cast?.plan;
+        if (options && plan && this.type !== "magia" && this.system?.ativacao) {
+            const original = this.system.ativacao.custo;
+            this.system.ativacao.custo = plan.cost - spellManaAdjustment(this);
+            options.hasManaCost = false;
+            appendAbilityDiscountNotes(options.onUseEffects ??= [], plan);
+            try { return await displayCard.call(this, args); }
+            finally { this.system.ativacao.custo = original; }
+        }
         if (options && plan && cast.credits) {
             const costs = options.onUseEffects ??= [];
             syncChatCosts(costs, plan, cast.credits);
@@ -471,6 +527,8 @@ function install(): void {
                 const { plan, credits } = applyCost(item, base, effects);
                 if (!castClones.has(item)) syncChatCosts(result.onUseEffects ??= [], plan, credits);
             } catch (error) { warn("Desconto para conjuração", error); }
+        } else if (result && abilityUse(item)) {
+            applyAbilityCost(item, numericCost(item.system?.ativacao?.custo), result.onUseEffects ??= []);
         }
         return result;
     };
@@ -492,6 +550,13 @@ function install(): void {
         updateSpellCostPreview(this.item, dialogForm(this));
         return result;
     };
+    Hooks.on("targetToken", user => {
+        if ((user as FoundryUser | undefined)?.id !== game.user?.id) return;
+        const windows = (ui as unknown as { windows?: Record<string, UseDialog> }).windows ?? {};
+        for (const app of Object.values(windows)) {
+            if (app instanceof (dlg as unknown as new (...args: never[]) => UseDialog)) updateSpellCostPreview(app.item, dialogForm(app));
+        }
+    });
     patchCasting();
 }
 
@@ -505,6 +570,14 @@ export function registerUpgradeMana(label: string, allowance: Discount): void {
 
 export function registerSpellDiscount(label: string, discount: Discount, { cumulative = false, source }: { cumulative?: boolean; source?: DiscountSource } = {}): void {
     registerDiscount(label, discount, "spell", cumulative ? "cumulative" : "highest", source);
+}
+
+/** Redução cumulativa recalculada para o alvo atual de magias e outras habilidades. */
+export function registerActionDiscount(label: string, discount: Discount): void {
+    actionDiscounts.set(label, discount);
+    if (installed) return;
+    installed = true;
+    Hooks.once("ready", install);
 }
 
 function registerDiscount(label: string, evaluate: Discount, scope: DiscountScope, accumulation: Accumulation = "highest", source?: DiscountSource): void {

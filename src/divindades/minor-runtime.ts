@@ -2,6 +2,7 @@ import { MODULE_ID } from "@/constants";
 import { normalize } from "@/character-builder/rules";
 import { isDivineClass, minorDeity, minorDevotionMana } from "./minor-catalog";
 import { friendshipLoss } from "./minor-actions";
+import { activeCapturedDevotion, effectiveDevotionName, permanentDevotionName } from "./effective-devotion";
 
 interface DevotionItem {
     type?: string;
@@ -24,9 +25,7 @@ export function hasClass(actor: DevotionActor | undefined, name: string): boolea
 
 export function worshipedMinorDeity(actor: DevotionActor | undefined) {
     if (actor?.type !== "character") return undefined;
-    const records = actor.items?.contents.map(item => item.flags?.[MODULE_ID]?.divindade as { nome?: string } | undefined);
-    const details = actor.system?.detalhes as { divindade?: string } | undefined;
-    return minorDeity(records?.find(record => record?.nome)?.nome ?? details?.divindade);
+    return minorDeity(permanentDevotionName(actor));
 }
 
 export function divineSpellOf(actor: DevotionActor, spell: DevotionItem): boolean {
@@ -46,6 +45,7 @@ export function spellAllowedByDevotion(actor: DevotionActor | undefined, spell: 
 
 interface CharacterData {
     parent: DevotionActor;
+    detalhes?: { divindade?: string };
     attributes?: { pm?: { bonus?: { total?: string[] }; atributos?: Record<string, boolean> } };
 }
 
@@ -69,6 +69,7 @@ export function setupMinorDevotion(): void {
             const oldCharisma = attributes?.car;
             if (attributes && hasClass(actor, "magimarcialista")) attributes.car = true;
             if (bonus && prior && extra) bonus.total = [...prior, String(extra)];
+            if (this.detalhes && activeCapturedDevotion(actor)) this.detalhes.divindade = effectiveDevotionName(actor);
             try { return prepare.call(this); }
             finally {
                 if (bonus && prior && extra) bonus.total = prior;
@@ -86,7 +87,9 @@ export function setupMinorDevotion(): void {
             return roll.apply(this, args);
         };
         for (const actor of game.actors?.contents ?? []) {
-            if (worshipedMinorDeity(actor) || hasClass(actor, "magimarcialista")) (actor as FoundryActor & { reset?(): void }).reset?.();
+            if (worshipedMinorDeity(actor) || activeCapturedDevotion(actor) || hasClass(actor, "magimarcialista")) {
+                (actor as FoundryActor & { reset?(): void }).reset?.();
+            }
         }
     });
 }

@@ -5,17 +5,18 @@ import { CLASS_DECISIONS_FLAG, type ClassDecisions } from "@/character-builder/c
 import { stoneWeaponBonus } from "@/character-builder/class-proficiencies";
 import { escapeHtml, step } from "@/character-builder/dialog";
 import { normalize } from "@/character-builder/rules";
-import { castingSpellId, registerSpellDiscount, type UpgradeSpell } from "@/_shared/spell-upgrade-discounts";
+import { castingSpellId, registerActionDiscount, registerSpellDiscount, type UpgradeSpell } from "@/_shared/spell-upgrade-discounts";
 import { getTokenCenterPx } from "@/_shared";
 import { warn } from "@/utils/logging";
 import { stepDie } from "@/adamante";
 import { canResistWithGuard, guardConfiguration, type GuardConfiguration, type GuardItem } from "@/guarda/format";
 import { isFearEffect, MINOR_FEATS, MINOR_SPELL } from "./minor-grants";
+import { CAPTURED_DEVOTION, capturedDevotion } from "./effective-devotion";
+import { castMarinaOnVessel, marAbertoSpell, marinaVessels, setupMarina } from "./marina";
 
 export const MINOR_SWARM = "tukalaSwarm";
 export const MINOR_FORM = "zadbbleinForm";
 const FRIEND = "minorFaithFriend";
-const CAPTURED = "capturedDeityPower";
 const FAITH_LOSS = "minorFriendshipLoss";
 const STICKY_CURSE = "minorStickyCurse";
 const BLESSED_BULLETS = "blessedBullets";
@@ -79,20 +80,24 @@ export function friendshipInRange(actor?: FoundryActor): boolean {
     const friend = friendTarget(actor);
     const tokens = canvas?.tokens?.placeables ?? [];
     if (!actor || !friend) return false;
+    if (owned(actor, "poder da amizade")?.flags?.[MODULE_ID]?.[FAITH_LOSS]) return false;
     const own = tokens.find(token => token.actor?.id === actor.id);
     const ally = tokens.find(token => token.actor?.id === friend.id);
     if (!own || !ally || (ally.document as { hidden?: boolean } | undefined)?.hidden) return false;
     const grid = canvas?.scene?.grid;
     const a = getTokenCenterPx(own);
     const b = getTokenCenterPx(ally);
-    if (!grid?.size || !grid.distance || Math.hypot(a.x - b.x, a.y - b.y) / grid.size * grid.distance > 30) return false;
+    const imperial = /^(ft|pes|feet)$/i.test(normalize(String((grid as { units?: string } | undefined)?.units ?? "")));
+    if (!grid?.size || !grid.distance || Math.hypot(a.x - b.x, a.y - b.y) / grid.size * grid.distance > (imperial ? 100 : 30)) return false;
     const sight = (CONFIG as unknown as { Canvas?: { polygonBackends?: { sight?: { testCollision(a: unknown, b: unknown, options: object): boolean } } } }).Canvas?.polygonBackends?.sight;
     return !sight?.testCollision(a, b, { type: "sight", mode: "any" });
 }
 
-function onlyFriendTarget(actor?: FoundryActor) {
+function friendshipDiscount(item: UpgradeSpell): number {
+    if (item.hasAreaTarget || /^(?:voce|pessoal)(?:\.|$)/.test(normalize(item.system?.alvo ?? ""))) return 0;
+    const actor = item.actor as FoundryActor | undefined;
     const targets = [...(game.user?.targets ?? [])];
-    return friendshipInRange(actor) && targets.length === 1 && targets[0].actor?.id === friendTarget(actor)?.id;
+    return Number(targets.length === 1 && targets[0].actor?.id === friendTarget(actor)?.id && friendshipInRange(actor));
 }
 
 function sameSpell(left: FoundryItem, right: FoundryItem): boolean {
@@ -386,7 +391,7 @@ async function capturePower(item: Item, actor: Actor): Promise<void> {
         value: pick.power!, label: catalog.entries.get(pick.power!)?.name ?? pick.deity, source: catalog.deities.get(pick.deity)?.name,
     }))))?.[0];
     if (!selected) return;
-    const prior = items(actor).filter(i => i.flags?.[MODULE_ID]?.[CAPTURED]);
+    const prior = items(actor).filter(i => i.flags?.[MODULE_ID]?.[CAPTURED_DEVOTION]);
     const worldTime = Number(game.time?.worldTime ?? 0);
     const date = Math.floor(worldTime / 86400);
     const key = "capturedDeityAttempts";
@@ -405,13 +410,15 @@ async function capturePower(item: Item, actor: Actor): Promise<void> {
         return;
     }
     const power: ItemSource = await catalog.item(selected);
-    ((power.flags ??= {})[MODULE_ID] ??= {})[CAPTURED] = { expires: (date + 1) * 86400, deity: config.find(pick => pick.power === selected)?.deity };
+    const deity = config.find(pick => pick.power === selected)!.deity;
+    ((power.flags ??= {})[MODULE_ID] ??= {})[CAPTURED_DEVOTION] = { expires: (date + 1) * 86400, deity, label: catalog.deities.get(deity)?.name };
     await actor.createEmbeddedDocuments("Item", [{ ...power }], { t20BuilderDeity: true });
 }
 
 export function setupMinorActions(): void {
     registerSpellDiscount("Magia aprendida por outra fonte", spellManaDiscount);
-    registerSpellDiscount("Poder da Amizade", spell => onlyFriendTarget(spell.actor as Actor | undefined) ? 1 : 0, { cumulative: true });
+    registerActionDiscount("Poder da Amizade", friendshipDiscount);
+    setupMarina();
     Hooks.once("ready", () => {
         patchMinorSkillRolls();
         patchGiantManeuvers();
@@ -429,9 +436,19 @@ export function setupMinorActions(): void {
                     return;
                 }
             }
-            if (info?.restriction === "aquatic" && !items(actor).some(i => i.type === "magia" && i.id !== this.id && sameSpell(i, this))) {
-                const aquatic = await chooseCards(this.name, "Ambiente da conjuração", [{ value: "aqueous", label: "Estou em ambiente aquático" }]);
-                if (!aquatic) return;
+            const marina = marAbertoSpell(actor, this);
+            if (marina) {
+                const restricted = !items(actor).some(i => i.type === "magia" && i.id !== marina.id && sameSpell(i, marina));
+                const vessels = marinaVessels(actor);
+                if (restricted || vessels.length) {
+                    const picked = (await chooseCards(this.name, "Ambiente da conjuração", [
+                        { value: "noVessel", label: restricted ? "Ambiente aquático sem embarcação" : "Conjurar sem embarcação" },
+                        ...vessels.map(vessel => ({ ...vessel, source: `Estou a bordo · ${vessel.source}` })),
+                    ]))?.[0];
+                    if (!picked) return;
+                    return picked === "noVessel" ? previous.apply(this, options)
+                        : castMarinaOnVessel(this, picked, () => previous.apply(this, options));
+                }
             }
             const key = normalize(this.name);
             if (this.type === "poder" && key === "natureza gloriosa") return oncePerAction(this, () => gloriousForm(this, actor));
@@ -466,7 +483,7 @@ export function setupMinorActions(): void {
                 if (friend) await this.update({ [`flags.${MODULE_ID}.${FRIEND}`]: friend });
                 return;
             }
-            const captured = this.flags?.[MODULE_ID]?.[CAPTURED] as { expires: number } | undefined;
+            const captured = capturedDevotion(this);
             if (captured && captured.expires <= Number(game.time?.worldTime ?? 0)) {
                 ui.notifications.warn("O poder capturado expirou.");
                 return;
@@ -496,7 +513,7 @@ export function setupMinorActions(): void {
         for (const actor of game.actors?.contents ?? []) {
             void progressStickyCurse(actor as Actor, Math.floor(Number(time) / 86400)).catch(error => warn("Maldição Pegajosa", error));
             const expired = items(actor).filter(item => {
-                const captured = item.flags?.[MODULE_ID]?.[CAPTURED] as { expires: number } | undefined;
+                const captured = capturedDevotion(item);
                 return captured && captured.expires <= Number(time);
             });
             if (expired.length) void actor.deleteEmbeddedDocuments("Item", expired.map(item => item.id), { t20BuilderDeity: true })

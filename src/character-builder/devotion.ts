@@ -1,5 +1,6 @@
 import { MODULE_ID } from "@/constants";
 import { allowsMinorDevotee, isDivineClass, minorDeity } from "@/divindades/minor-catalog";
+import { permanentDevotionName } from "@/divindades/effective-devotion";
 import { entryCard, cardPicker, wireCardPickers } from "./cards";
 import { type CharacterCatalog, type ItemSource } from "./catalog";
 import { acceptsPaladins } from "./class-power-access";
@@ -54,8 +55,7 @@ export function devotionRecord(actor: Pick<FoundryActor, "items">): FoundryItem 
 }
 
 export function actorDevotionKey(actor: Pick<FoundryActor, "items">, details?: { divindade?: string }): string {
-    const record = devotionRecord(actor)?.flags?.[MODULE_ID]?.divindade as { nome?: string } | undefined;
-    return devotionKey(record?.nome ?? details?.divindade ?? "");
+    return devotionKey(permanentDevotionName(actor, details));
 }
 
 function minorPaladinTaken(key: string, actorId?: string): boolean {

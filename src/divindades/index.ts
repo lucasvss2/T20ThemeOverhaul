@@ -27,6 +27,7 @@ import { log, warn } from "@/utils/logging";
 import { norm } from "@/inspiracao/format";
 import { registerExpectedCondition } from "@/duration-manager/index";
 import { minorDeity } from "./minor-catalog";
+import { activeCapturedDevotion } from "./effective-devotion";
 
 const FLAG_DIV = "divindade";
 const FLAG_COMP = "divindadeComplicacao";
@@ -435,6 +436,12 @@ function patchSheetDivindade(app: { actor?: ActorLike }, root: HTMLElement): voi
     if (!actor || actor.type !== "character") return;
     const input = root.querySelector<HTMLInputElement>('input[name="system.detalhes.divindade"]');
     if (!input) return;
+    if (activeCapturedDevotion(actor)) {
+        input.readOnly = true;
+        input.removeAttribute("name");
+        input.title = "Devoção temporária de Poder Capturado";
+        return;
+    }
     const item = actorDivindadeItem(actor);
     if (!item) return; // sem item → mantém o input de texto
     const li = input.closest("li") ?? input.parentElement;
