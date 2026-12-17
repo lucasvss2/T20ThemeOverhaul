@@ -155,8 +155,12 @@ function spellManaDiscount(spell: UpgradeSpell): number {
 }
 
 function masked(actor?: FoundryActor): boolean {
-    return items(actor).some(item => item.type === "equipamento" && Boolean(item.system.equipado)
-        && /\bmascara\b/.test(normalize(item.name)));
+    const slots = game.settings.get("tormenta20", "equipmentSlots");
+    return items(actor).some(item => {
+        if (item.type !== "equipamento" || !/\bmascara\b/.test(normalize(item.name))) return false;
+        const equipped = item.system.equipado2 as { slot?: number } | undefined;
+        return slots ? Number(equipped?.slot ?? 0) > 0 : Boolean(item.system.equipado);
+    });
 }
 
 export function minorCastingAttribute(actor: FoundryActor, item: FoundryItem, stored?: string): string | undefined {
