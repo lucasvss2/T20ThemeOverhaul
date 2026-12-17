@@ -35,9 +35,11 @@
  */
 
 import { log, warn } from "@/utils/logging";
-import { SYSTEM_ID } from "@/constants";
+import { MODULE_ID, SYSTEM_ID } from "@/constants";
 import { desertorAttackBonus, isBastardSword, isDesertor } from "@/atlas/desertor";
 import { abilityProficiencies } from "@/character-builder/class-proficiencies";
+import { matchesWeaponFocus, WEAPON_FOCUS } from "@/character-builder/acquisition-effects";
+import { isComplicationPowerSuspended } from "@/character-builder/complications";
 
 const PENALIDADE_ATAQUE = "-5";
 
@@ -55,6 +57,7 @@ interface ProfItem {
     system?: ProfItemSystem;
     actor?:  ProfActor | null;
     _stats?: { compendiumSource?: string | null };
+    flags?: Record<string, any>;
     uuid?: string;
 }
 interface ProfActor {
@@ -276,6 +279,12 @@ function patchWeaponPenalty(): void {
             if (result?.parts && this.actor?.type === "character") {
                 const bonus = desertorAttackBonus(this.actor.items?.contents ?? [], Boolean(safeGetSetting("equipmentSlots")));
                 if (bonus) result.parts.push(String(bonus));
+                const focused = this.type === "arma" && this.actor.items?.contents.some(item => {
+                    const focus = item.flags?.[MODULE_ID]?.[WEAPON_FOCUS];
+                    return focus && matchesWeaponFocus(focus, this)
+                        && !isComplicationPowerSuspended(item as FoundryItem);
+                });
+                if (focused) result.parts.push("2");
             }
         } catch (err) {
             warn(`proficiencia: penalidade de ataque abortada:`, err);

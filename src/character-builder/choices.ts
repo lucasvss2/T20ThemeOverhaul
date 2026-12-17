@@ -15,6 +15,7 @@ import { chooseSpellPowerTarget, eligibleSpellPowerTargets, spellPowerKind, type
 import { isDivineClass } from "@/divindades/minor-catalog";
 import { availableDevotions, chooseDevotion, chooseDevotionEnergy, chooseDevotionPowers, devotionPowerAccess, validateDevotion, type DevotionChoice, type DevotionContext } from "./devotion";
 import { choosePowerOption, powerOptionKind, powerOptionTargets, type PowerOptionContext } from "./power-option";
+import { acquisitionKind, acquisitionOptions, acquisitionSteps, catalogSpell, type AcquisitionContext, type AcquisitionSelections } from "./acquisition-choices";
 
 export const entryOptions = (entries: CatalogEntry[]): Option[] => entries.map(entry => ({ value: entry.uuid, label: entry.name, source: entry.source }));
 export const value = (data: FormData, key: string): string => String(data.get(key) ?? "");
@@ -41,6 +42,7 @@ export interface LevelChoice extends ClassDecisions {
     masterSchool?: School;
     spellPowerTarget?: string;
     powerOption?: string;
+    acquisitions?: AcquisitionSelections;
     devotion?: DevotionChoice;
     chooseOptionalDevotion?: boolean;
 }
@@ -101,6 +103,24 @@ export function levelGrantedItems(catalog: CharacterCatalog, className: string, 
         .filter((id): id is string => Boolean(id)))];
 }
 
+export function levelAcquisitionContext(catalog: CharacterCatalog, className: string, classLevel: number,
+    choice: LevelChoice, base: AcquisitionContext): AcquisitionContext {
+    const kind = powerOptionKind(catalog.entries.get(choice.power)?.name ?? "");
+    return {
+        ...base,
+        intelligence: base.intelligence + Number(choice.bonusAttributes?.includes("int") ?? false),
+        trained: new Set([...base.trained, ...classDecisionTraining(catalog, choice),
+            ...(kind === "training" && choice.powerOption ? [choice.powerOption] : [])]),
+        proficiencies: [...base.proficiencies, ...(kind === "proficiency" && choice.powerOption ? [choice.powerOption] : [])],
+        powers: [...(base.powers ?? []), ...levelGrantedItems(catalog, className, classLevel, choice)
+            .map(id => catalog.entries.get(id)?.name ?? "")],
+        spells: [...base.spells, ...learnedSpells(choice).flatMap(id => {
+            const entry = catalog.entries.get(id);
+            return entry ? [catalogSpell(entry)] : [];
+        })],
+    };
+}
+
 export function powerMinimums(entry: CatalogEntry): string {
     const text = descriptionText(entry.system.description?.value);
     const match = text.match(/pr[eé][ -]requisitos?\s*[:.]\s*([^.!?]+)/i);
@@ -146,7 +166,7 @@ export function powerOptions(catalog: CharacterCatalog, className: string, class
     return [...candidates.values()].flatMap((entry): PowerOption[] => {
         const key = normalize(entry.name);
         const description = entry.system.description?.value ?? "";
-        if (known.has(key) && !isAttributeIncrease(entry) && !/pode escolher este poder (outras|mais|várias) vezes|quantas vezes quiser|uma vez por patamar/i.test(description)) return [];
+        if (known.has(key) && key !== "foco em arma" && !isAttributeIncrease(entry) && !/pode escolher este poder (outras|mais|várias) vezes|quantas vezes quiser|uma vez por patamar/i.test(description)) return [];
         const minimums = powerMinimums(entry);
         const requirements = normalize(minimums);
         const qualifies = (owner: string, effectiveLevel: number) => requirements.split(/\s*[,;]\s*(?![^()]*\))/).every(requirement => {
@@ -290,6 +310,7 @@ export async function chooseLevel(args: {
     knownSpellOptions?: readonly CardOption[];
     spellPowerTargets?: readonly SpellPowerTarget[];
     powerOptionContext?: Omit<PowerOptionContext, "trained">;
+    acquisitionContext?: Omit<AcquisitionContext, "trained" | "proficiencies">;
     requiredSpells?: readonly string[];
     necromancy?: { total: number; necromancy: number };
     preselected?: LevelChoice;
@@ -338,6 +359,11 @@ export async function chooseLevel(args: {
     };
     const existingSchools = (name: string) => validSchools(args.schools?.[normalize(name)]);
     const save = () => args.onSave?.(choice);
+    const acquisitionContext = () => levelAcquisitionContext(catalog, className(), classLevel(), choice, {
+        ...args.acquisitionContext, intelligence: args.acquisitionContext?.intelligence ?? attrs.int ?? 0,
+        trained: args.trained, proficiencies: args.powerOptionContext?.proficiencies ?? [],
+        spells: args.acquisitionContext?.spells ?? [],
+    });
     const pathName = () => {
         const pathId = classKey() === "vassalo" ? choice.milestones?.[9] ?? savedDecisions().milestones?.[9]
             : choice.path || savedDecisions().path;
@@ -525,6 +551,7 @@ export async function chooseLevel(args: {
                 if (isAttributeIncrease(entry) && !eligibleIncreases.length) return "Nenhum atributo disponível para aumentar neste patamar.";
                 const option = powerOptionKind(entry.name);
                 if (option && !powerOptionTargets(option, optionContext()).length) return "Nenhuma escolha válida para este poder.";
+                if (acquisitionKind(entry.name) === "weapon" && !acquisitionOptions("weapon", catalog, acquisitionContext()).options.length) return "Nenhuma arma com proficiência disponível para Foco.";
                 const kind = spellPowerKind(entry);
                 if (kind && !eligibleSpellPowerTargets(kind, [...knownSpellOptions, ...learnedOptions(), ...spellOptions], bindings).length) {
                     return kind === "focus" ? "Requer uma magia que ainda possa receber Foco." : "Requer Foco em uma magia conhecida.";
@@ -587,7 +614,7 @@ export async function chooseLevel(args: {
             return step({ title: title + " · Escolhas do nível", close, back,
                 confirm: extraSpell() || extraPower()?.options.some(option => !option.restriction) || powers.some(power =>
                     normalize(power.name).startsWith("conhecimento magico") || normalize(power.name) === ALMA_LIVRE
-                    || args.review || isSchoolSpecialist(power) || isSchoolMaster(power) || spellPowerKind(power) || powerOptionKind(power.name)
+                    || args.review || isSchoolSpecialist(power) || isSchoolMaster(power) || spellPowerKind(power) || powerOptionKind(power.name) || acquisitionKind(power.name)
                     || classPowerGrant(power.name, className(), classLevel(), level)) ? "Próximo" : "Concluir escolhas",
                 content: content || "<p>As habilidades automáticas serão incluídas na ficha.</p>",
                 setup(root) {
@@ -727,6 +754,12 @@ export async function chooseLevel(args: {
                 },
             });
         } },
+        ...acquisitionSteps(catalog, title, () => {
+            const earned = levelGrantedItems(catalog, className(), classLevel(), choice, args.preselected ? known : args.known);
+            const devotion = devotionChoice().granted.filter(id => !args.devotion?.granted.includes(id));
+            return args.preselected ? earned.filter(id => id === choice.bonusPower || id === choice.grantedDeityPower)
+                : [...earned, ...devotion];
+        }, acquisitionContext, () => choice.acquisitions ??= {}, save, close),
     );
     const finalize = () => {
         if (devotion && !validateDevotion(catalog, devotion, devotionChoice(), className())) throw new Error("Revise a devoção e os poderes concedidos deste nível.");

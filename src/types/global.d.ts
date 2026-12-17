@@ -203,7 +203,7 @@ declare interface FoundryActor {
     system?: {
         pericias?: Record<string, {
             total?: number; label?: string; value?: number;
-            outros?: number; condi?: number; atributo?: string;
+            outros?: number; condi?: number; atributo?: string; treinado?: boolean;
         }>;
         atributos?: Record<string, { value?: number }>;
         nivel?: { value?: number };

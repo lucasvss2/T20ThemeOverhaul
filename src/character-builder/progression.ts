@@ -2,7 +2,7 @@ import { MODULE_ID } from "@/constants";
 import { T20Overlay } from "@/overlay/T20Overlay";
 import { warn } from "@/utils/logging";
 import { CharacterCatalog, type ItemSource } from "./catalog";
-import { chooseLevel, entryOptions, learnedSpellTradition, levelGrantedItems, playerClassEntries, values, type LevelChoice } from "./choices";
+import { chooseLevel, entryOptions, learnedSpellTradition, levelAcquisitionContext, levelGrantedItems, playerClassEntries, values, type LevelChoice } from "./choices";
 import { checkboxes, ensureBuilderStyles, step } from "./dialog";
 import { ageBand, ATTRIBUTE_KEYS, ATTRIBUTES, canAdvanceClass, classCanCastSpells, MAX_LEVEL, normalize, resourceAfterAdvance, spellAllowance, spellcastingAttribute } from "./rules";
 import { GOLEM_SACRED_SPELL } from "./golem-builder";
@@ -20,6 +20,36 @@ import { abilityProficiencies, hasShieldProficiency, proficiencyUpdates, type Pr
 import { reviewGroups, reviewPower, reviewSchools, reviewStats } from "./review";
 import { T20_SKILLS } from "@/hidden-test/skills";
 import { isComplicationPowerSuspended } from "./complications";
+import { acquisitionKind, configureAcquisition, type AcquisitionContext, type SchoolChange } from "./acquisition-choices";
+import { POWER_SPELL_SOURCE, WEAPON_FOCUS } from "./acquisition-effects";
+
+function ownedAcquisitions(actor: CharacterActor): AcquisitionContext {
+    const items = actor.items?.contents ?? [];
+    const traits = actor.system?.tracos as ProficiencyTraits | undefined;
+    const source = actor.toObject();
+    const persistent = source.effects.filter(effect => {
+        const duration = effect.duration as { seconds?: number; rounds?: number; turns?: number } | undefined;
+        const flags = effect.flags as Record<string, Record<string, unknown>> | undefined;
+        return !duration?.seconds && !duration?.rounds && !duration?.turns && !flags?.tormenta20?.durationScene && !flags?.[MODULE_ID]?.dur;
+    });
+    const preview = persistent.length !== source.effects.length
+        ? previewCharacter({ actorSource: { ...source, effects: persistent }, grants: [] }, {}) : actor;
+    return {
+        intelligence: Number((preview ?? actor).system?.atributos?.int?.value ?? 0),
+        trained: new Set(Object.entries(actor.system?.pericias ?? {}).filter(([, skill]) => skill.treinado).map(([key]) => key)),
+        skillLabels: Object.fromEntries(Object.entries(actor.system?.pericias ?? {}).map(([key, skill]) => [key, skill.label ?? key])),
+        proficiencies: [traits?.profArmas?.value ?? [], traits?.profArmaduras?.value ?? []].flat(),
+        namedWeapons: traits?.profArmas?.custom,
+        powers: items.filter(item => item.type === "poder").map(item => item.name),
+        spells: items.filter(item => item.type === "magia").map(item => ({
+            id: item.id, name: item.name, circle: Number(item.system.circulo), school: String(item.system.escola ?? ""),
+        })),
+        focusedWeapons: items.flatMap(item => {
+            const focus = item.flags?.[MODULE_ID]?.[WEAPON_FOCUS] as { id?: unknown; name?: unknown } | undefined;
+            return typeof focus?.id === "string" && typeof focus.name === "string" ? [{ id: focus.id, name: focus.name }] : [];
+        }),
+    };
+}
 
 export const PROGRESSION_SETTING = "characterLevelRequests";
 export const LEVEL_UP_SOUND = "characterLevelUpSound";
@@ -199,6 +229,7 @@ async function planAdvance(actor: CharacterActor, request: Request, catalog: Cha
     const changedDevotion = devotion.key !== priorDevotion.key;
     const previousDevotionItems = changedDevotion ? (actor.items?.contents ?? []).filter(item => item === previousPatron
         || [...priorDevotion.grants.values()].includes(item)
+        || [...priorDevotion.grants.values()].some(power => item.flags?.[MODULE_ID]?.[POWER_SPELL_SOURCE] === power.id)
         || devotionKey(String((item.flags?.[MODULE_ID]?.divindadeComplicacao as { deus?: string } | undefined)?.deus ?? "")) === priorDevotion.key
             && Boolean(item.flags?.[MODULE_ID]?.divindadeComplicacao)) : [];
     const addingDevotionPowers = devotion.granted.filter(id => changedDevotion || !priorDevotion.grants.has(id));
@@ -209,7 +240,25 @@ async function planAdvance(actor: CharacterActor, request: Request, catalog: Cha
     }
     const patron = (changedDevotion || !previousPatron) && devotion.key ? await devotionItemSource(catalog, devotion.key, devotion.energy) : undefined;
     if (patron) added.push({ ...patron, _id: itemId(request.id, added.length + ids.length + 2) });
-    return { current, className, classLevel, existing, priorDevotion, devotion, changedDevotion, previousDevotionItems, patron, added, increases };
+    const context = levelAcquisitionContext(catalog, className, classLevel, choice, ownedAcquisitions(actor));
+    const schoolChanges: SchoolChange[] = [];
+    const sources = [...ids, ...addingDevotionPowers];
+    for (const id of new Set(sources)) {
+        const entry = catalog.entries.get(id);
+        if (!entry || !acquisitionKind(entry.name)) continue;
+        const power = added.find(item => item.flags?.[MODULE_ID]?.characterSource === id) ?? added[ids.indexOf(id)];
+        if (!power) throw new Error(`Não foi possível preparar ${entry.name}.`);
+        const change = await configureAcquisition({ catalog, power, context, grants: added, selections: choice.acquisitions?.[id],
+            nextId: () => itemId(request.id, ids.length + added.length + 4),
+            findSpell(id) {
+                const pending = added[ids.indexOf(id)];
+                const current = actor.items?.get(id);
+                if (pending?._id) return { id: pending._id, school: pending.system.escola, pending };
+                return current ? { id: current.id, school: String(current.system.escola ?? "") } : undefined;
+            } });
+        if (change) schoolChanges.push(change);
+    }
+    return { current, className, classLevel, existing, priorDevotion, devotion, changedDevotion, previousDevotionItems, patron, added, increases, schoolChanges };
 }
 
 function advanceBaseAttributes(actor: CharacterActor, choice: LevelChoice): Record<string, number> {
@@ -234,6 +283,10 @@ async function reviewAdvance(actor: CharacterActor, request: Request, catalog: C
     const removed = [...previousDevotionItems, ...knightAbilitiesToRemove(actor, added)];
     const removedIds = new Set(removed.map(item => item.id));
     actorSource.items = actorSource.items.filter(item => item._id && !removedIds.has(item._id));
+    for (const { id } of plan.schoolChanges) {
+        const spell = actorSource.items.find(item => item._id === id);
+        if (spell) spell.system.escola = "nec";
+    }
     actorSource.effects = actorSource.effects.filter(effect => !removedIds.has(String(effect.origin ?? "").split(".Item.").at(-1) ?? ""));
     const currentClass = actorSource.items.find(item => item._id === existing?.id);
     if (currentClass) currentClass.system.niveis = classLevel;
@@ -283,7 +336,7 @@ async function reviewAdvance(actor: CharacterActor, request: Request, catalog: C
 }
 
 async function applyAdvance(actor: CharacterActor, request: Request, catalog: CharacterCatalog, choice: LevelChoice, owned: Map<string, FoundryItem>, lockPhysical?: boolean): Promise<boolean> {
-    const { current, className, classLevel, existing, priorDevotion, devotion, changedDevotion, previousDevotionItems, patron, added, increases }
+    const { current, className, classLevel, existing, priorDevotion, devotion, changedDevotion, previousDevotionItems, patron, added, increases, schoolChanges }
         = await planAdvance(actor, request, catalog, choice, owned, lockPhysical);
     if (!accessible(actor, current) || stored()[actor.id]?.id !== request.id) throw new Error("A subida precisou ser atualizada. Abra a ficha novamente.");
     const native = actor.system?.attributes;
@@ -315,6 +368,7 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
     try {
         if (!validateDevotion(catalog, progressionDevotion(actor, catalog), devotion, className)) throw new Error("A devoção deixou de estar disponível.");
         await embedCharacterItems(actor, created, { t20BuilderLinhagem: Boolean(dragonElement), t20BuilderDeity: true });
+        if (schoolChanges.length) await actor.updateEmbeddedDocuments("Item", schoolChanges.map(({ id }) => ({ _id: id, "system.escola": "nec" })));
         if (previousDevotionItems.length) await actor.deleteEmbeddedDocuments("Item", previousDevotionItems.map(item => item.id), { t20BuilderDeity: true });
         if (changedDevotion && oldNimbEffects.length) await actor.deleteEmbeddedDocuments("ActiveEffect", [...oldNimbIds]);
         if (devotion.key === "nimb" && (!oldNimbEffects.length || changedDevotion)) {
@@ -364,6 +418,7 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
             const createdIds = created.filter(item => actor.items?.get(item._id)).map(item => item._id);
             if (createdIds.length) await actor.deleteEmbeddedDocuments("Item", createdIds, { t20BuilderDeity: true });
             await embedCharacterItems(actor, previousDevotionSources.filter(item => !actor.items?.get(item._id)), { t20BuilderDeity: true });
+            if (schoolChanges.length) await actor.updateEmbeddedDocuments("Item", schoolChanges.map(({ id, previous }) => ({ _id: id, "system.escola": previous })));
             const newNimbEffects = (actor.effects?.contents ?? []).filter(effect => isNimbDevotionEffect(effect) && !oldNimbIds.has(effect.id));
             if (newNimbEffects.length) await actor.deleteEmbeddedDocuments("ActiveEffect", newNimbEffects.map(effect => effect.id));
             const missingNimbEffects = oldNimbEffects.filter(effect => !actor.effects?.contents.some(current => current.id === effect.id));
@@ -451,6 +506,7 @@ async function openProgression(actor: CharacterActor, request: Request, announce
             attributeIncreases: actorAttributeIncreases(actor, request.level).history,
             knownSpellOptions: ownedSpellOptions(actor),
             spellPowerTargets: ownedSpellPowerTargets(actor),
+            acquisitionContext: ownedAcquisitions(actor),
             powerOptionContext: {
                 proficiencies: [traits?.profArmas?.value ?? [], traits?.profArmaduras?.value ?? []].flat(),
                 focused: (actor.items?.contents ?? []).flatMap(item => {

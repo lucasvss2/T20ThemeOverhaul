@@ -7,10 +7,11 @@ import type { AlchemyActor, ThrowRule } from "./rules";
 import { chooseThrowArea, distanceTo } from "./placement";
 import { SLIPPERY_AREA_FLAG, slipperyAreaFlag } from "./slippery-area";
 import { FOCUSED_SKILL } from "@/character-builder/power-option";
+import { ACQUIRED_SKILL_EFFECT, applySkillMastery, BEAR_TOTEM, bearTotemCircle, bearTotemEffectAllowed, skillEffectApplies } from "@/character-builder/acquisition-effects";
 
 type RollPart = [string, string?, string?];
 type RollModel = { type: string; parts: RollPart[] };
-type Effect = { name?: string; origin?: string; flags?: Record<string, Record<string, unknown>> };
+type Effect = { name?: string; description?: string; origin?: string; flags?: Record<string, Record<string, unknown>> };
 type Actor = FoundryActor & {
     isOwner?: boolean;
     statuses?: Set<string>;
@@ -261,6 +262,13 @@ function powerEffectAllowed(actor: Actor, effect: Effect, application: { id?: st
     const key = alchemyName(effect.name ?? "");
     const focus = effect.flags?.[MODULE_ID]?.[FOCUSED_SKILL];
     if (typeof focus === "string") return application.type === "pericia" && application.id === focus;
+    const selected = effect.flags?.[MODULE_ID]?.[ACQUIRED_SKILL_EFFECT];
+    if (Array.isArray(selected)) {
+        const skill = actor.system?.pericias?.[application.id ?? ""];
+        const trade = skill?.label?.match(/^Ofício:\s*(.+)$/i)?.[1];
+        return application.type === "pericia" && (skillEffectApplies(selected, application.id, skill?.treinado === true)
+            || Boolean(trade && skillEffectApplies(selected, `trade:${trade}`, skill?.treinado === true)));
+    }
     if (["alquimista de batalha", "alquimista eximio:", "atracao pela polvora:"].some(name => key.startsWith(name))) return false;
     if (key.startsWith("infusao distante:")) return false;
     if (key === "foco em pericia" && application.type === "pericia") {
@@ -305,13 +313,12 @@ function patchVanguardSkill() {
     };
 }
 
-function withPowerEffects<T>(actor: Actor | undefined, application: { id?: string; type: string }, use: () => T): T {
-    const effects = actor?.effects;
-    if (!actor || typeof effects?.filter !== "function") return use();
+function withFilteredEffects<T>(effects: Actor["effects"], allowed: (effect: Effect) => boolean, use: () => T): T {
+    if (typeof effects?.filter !== "function") return use();
     const original = effects.filter;
     const descriptor = Object.getOwnPropertyDescriptor(effects, "filter");
     effects.filter = function (predicate) {
-        return original.call(this, effect => powerEffectAllowed(actor, effect, application) && predicate(effect));
+        return original.call(this, effect => allowed(effect) && predicate(effect));
     };
     try { return use(); }
     finally {
@@ -320,12 +327,24 @@ function withPowerEffects<T>(actor: Actor | undefined, application: { id?: strin
     }
 }
 
+function withPowerEffects<T>(actor: Actor | undefined, application: { id?: string; type: string }, use: () => T): T {
+    return actor ? withFilteredEffects(actor.effects, effect => powerEffectAllowed(actor, effect, application), use) : use();
+}
+
 function patchPowerDialog() {
-    type Application = { id?: string; type: string; actor?: Actor };
+    type Application = { id?: string; type: string; actor?: Actor; parts?: unknown[]; effects?: Actor["effects"];
+        flags?: Record<string, Record<string, unknown>> };
     const dialog = (game as unknown as { tormenta20?: { applications?: { AbilityUseDialog?: { create(item: Application, ...args: unknown[]): Promise<unknown> } } } }).tormenta20?.applications?.AbilityUseDialog;
     if (!dialog) return;
     const original = dialog.create.bind(dialog);
-    dialog.create = (item, ...args) => withPowerEffects(item.actor, item, () => original(item, ...args));
+    dialog.create = async (item, ...args) => {
+        const use = () => withPowerEffects(item.actor, item, () => original(item, ...args));
+        const circle = item.flags?.[MODULE_ID]?.[BEAR_TOTEM] && bearTotemCircle(item.actor?.items?.contents ?? []);
+        const result = await (typeof circle === "number"
+            ? withFilteredEffects(item.effects, effect => bearTotemEffectAllowed(effect, circle), use) : use());
+        if (item.type === "pericia") applySkillMastery(item, result);
+        return result;
+    };
 }
 
 function patchRolls(proto: Item) {
