@@ -100,10 +100,11 @@ export const minorDeities = entries.map(([name, status, page, devotees, powerId]
     energy: !powerId ? undefined : positiva.has(name) ? "positiva" : negativa.has(name) ? "negativa" : "qualquer",
 }));
 
-const byName = new Map(minorDeities.map(entry => [normalize(entry.name), entry]));
+const deityNameKey = (name: string) => normalize(name).replace(/\p{Pd}+/gu, " ").replace(/\s+/g, " ").replace(/^a espada deus$/, "espada deus");
+const byName = new Map(minorDeities.map(entry => [deityNameKey(entry.name), entry]));
 
 export function minorDeity(name: string | undefined): MinorDeity | undefined {
-    return name ? byName.get(normalize(name.split(",")[0])) : undefined;
+    return name ? byName.get(deityNameKey(name.split(",")[0])) : undefined;
 }
 
 const divineClasses = new Set(["clerigo", "druida", "frade", "paladino", "cruzado", "ermitao", "santo"]);

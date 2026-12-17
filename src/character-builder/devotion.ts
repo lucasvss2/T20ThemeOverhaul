@@ -95,7 +95,10 @@ export function availableDevotions(catalog: CharacterCatalog, context: DevotionC
     const classes = [...context.classes, ...(nextClass ? [nextClass] : [])];
     if (classes.some(isUsurper) && (context.key || classes.some(isDivineClass))) return [];
     if (context.key && (!classes.some(isDivineClass) || devotionFits(catalog, context.key, context, classes))) return [context.key];
-    return ["", SERVE_GOOD, PANTHEON, ...catalog.deities.keys()].filter(key => devotionFits(catalog, key, context, classes));
+    return ["", SERVE_GOOD, PANTHEON, ...catalog.deities.keys()].filter(key => {
+        const deity = catalog.deities.get(key);
+        return (!deity?.minor || deity.powers.length > 0) && devotionFits(catalog, key, context, classes);
+    });
 }
 
 function devotionPowers(catalog: CharacterCatalog, key: string): string[] {
@@ -166,17 +169,24 @@ export async function chooseDevotionEnergy(catalog: CharacterCatalog, key: strin
 
 export function chooseDevotion(catalog: CharacterCatalog, available: readonly string[], title: string, selected: string,
     save: (key: string) => void, back = false, close?: string) {
-    const options = available.map(value => {
+    const allowed = new Set(available);
+    const minorKeys = [...catalog.deities].filter(([, deity]) => deity.minor).map(([key]) => key);
+    const options = [...new Set([...available, ...minorKeys])].map(value => {
         const deity = catalog.deities.get(value);
         if (!value) return { value, label: "Sem divindade" };
         if (value === SERVE_GOOD) return { value, label: "Servir ao Bem", description: "Sua devoção segue o Código do Herói. Você não recebe poderes concedidos." };
         if (value === PANTHEON) return { value, label: "Panteão", description: "Você cultua o Panteão e usa armas que não derramam sangue. Não recebe poderes concedidos." };
         const card = entryCard({ value, label: deity?.name ?? value, source: deity?.source }, catalog.entries.get(deity?.record ?? ""));
         const minor = deity?.minor;
-        return minor ? { ...card, description: `Status divino ${minor.status}${minor.energy ? ` · Canalização ${minor.energy}` : ""}\n\nObrigações e Restrições\n${minor.obligations}` } : card;
+        if (!minor) return card;
+        const restriction = allowed.has(value) ? undefined
+            : minor.devotees.includes("-") ? "O Guia não permite escolher esta divindade."
+            : !deity.powers.length ? "Poder concedido indisponível nos compêndios acessíveis."
+            : "Esta divindade não está disponível para as escolhas atuais do personagem.";
+        return { ...card, restriction, description: `Status divino ${minor.status}${minor.energy ? ` · Canalização ${minor.energy}` : ""}\n\nObrigações e Restrições\n${minor.obligations}` };
     });
     let picked = "";
-    return step({ title: `${title} · Divindade`, back, close, content: cardPicker("deity", "Divindade", options, selected), setup: wireCardPickers,
+    return step({ title: `${title} · Divindade`, back, close, content: cardPicker("deity", "Divindade", options, selected, "Ocultar divindades indisponíveis"), setup: wireCardPickers,
         save(data) { picked = String(data.get("deity") ?? ""); if (available.includes(picked)) save(picked); },
         validate(data) { if (!data.has("deity") || !available.includes(picked)) return "Escolha uma devoção compatível com as classes escolhidas."; },
     });

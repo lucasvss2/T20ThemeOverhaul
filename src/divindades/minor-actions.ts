@@ -13,6 +13,7 @@ import { canResistWithGuard, guardConfiguration, type GuardConfiguration, type G
 import { isFearEffect, MINOR_FEATS, MINOR_SPELL } from "./minor-grants";
 import { CAPTURED_DEVOTION, capturedDevotion } from "./effective-devotion";
 import { castMarinaOnVessel, marAbertoSpell, marinaVessels, setupMarina } from "./marina";
+import { isDivineSword, SWORD_GOD_POWER_KEY } from "./sword-god";
 
 export const MINOR_SWARM = "tukalaSwarm";
 export const MINOR_FORM = "zadbbleinForm";
@@ -451,6 +452,15 @@ export function setupMinorActions(): void {
                 }
             }
             const key = normalize(this.name);
+            if (isDivineSword(this) && owned(actor, SWORD_GOD_POWER_KEY)) {
+                const [roll, ...rest] = options;
+                const config = (roll ?? {}) as { extra?: Record<string, string> };
+                const damage = config.extra?.dano;
+                const multiplier = String(config.extra?.multCritico ?? "");
+                const increment = Number(multiplier.replace(/^=/, "")) || 0;
+                options = [{ ...config, extra: { ...config.extra, dano: damage ? `${damage} + 1` : "1",
+                    multCritico: `${multiplier.startsWith("=") ? "=" : ""}${increment + 1}` } }, ...rest];
+            }
             if (this.type === "poder" && key === "natureza gloriosa") return oncePerAction(this, () => gloriousForm(this, actor));
             if (this.type === "poder" && key === "revoada de texugos") return oncePerAction(this, () => summonSwarm(this, actor));
             if (this.type === "poder" && key === "despertar do gigante") return oncePerAction(this, () => awakenGiant(this, actor));

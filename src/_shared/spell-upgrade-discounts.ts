@@ -7,6 +7,7 @@ import { replacedLineageEffect } from "@/spell-powers/lineage-rules";
 import { legacySpellEffectKind, type LegacySpellPowerEffect } from "./legacy-spell-powers";
 import { halfSpellCost, isBolsaMarker, spellCatalyst, spellCostEffectApplies, spellUpgradeFunding, type SpellDamageRoll } from "./spell-cost-rules";
 import { allowsDevotionEffect, type DevotionCarrier } from "@/divindades/effective-devotion";
+import { SWORD_GOD_POWER_KEY } from "@/divindades/sword-god";
 
 interface UpgradeEffect extends LegacySpellPowerEffect {
     id?: string;
@@ -401,7 +402,8 @@ function patchCasting(): void {
         ...validEffects,
         get(this: UpgradeSpell) {
             const effects = (validEffects.get!.call(this) as UpgradeEffect[]).filter(effect =>
-                allowsDevotionEffect(this.actor as DevotionCarrier | undefined, effect.name ?? ""));
+                normalize(effect.name ?? "") !== SWORD_GOD_POWER_KEY
+                && allowsDevotionEffect(this.actor as DevotionCarrier | undefined, effect.name ?? ""));
             if (this.type !== "magia") return effects;
             let selected = false;
             const quick = castClones.get(this)?.quick;

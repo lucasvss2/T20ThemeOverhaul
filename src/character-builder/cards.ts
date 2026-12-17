@@ -17,6 +17,8 @@ const powerTypes: Record<string, string> = {
     classe: "Classe", concedido: "Concedidos", outros: "Outros",
 };
 
+const searchKey = (value: string) => normalize(value).replace(/\p{Pd}+/gu, " ").replace(/\s+/g, " ").trim();
+
 function powerType(entry: CatalogEntry | undefined): string | undefined {
     if (entry?.type !== "poder" || entry.category === "complicacao" || normalize(entry.subtype) === "divindade") return;
     if (entry.category === "geral") {
@@ -44,7 +46,7 @@ export function entryCard(option: Option, entry: CatalogEntry | undefined): Card
 
 export function cardPicker(name: string, label: string, options: CardOption[], selection: string | {
     selected: readonly string[]; limit: number; groupLimits?: Record<string, number>; splitBenefits?: boolean;
-}, filterRestricted = false, locked = false): string {
+}, filterRestricted: boolean | string = false, locked = false): string {
     const id = `t20-build-${name}-preview`;
     const multiple = typeof selection !== "string";
     const groupLimits = multiple ? selection.groupLimits ?? {} : {};
@@ -90,7 +92,7 @@ export function cardPicker(name: string, label: string, options: CardOption[], s
         <option value="pm">Mais PM por nível</option><option value="skills">Mais perícias iniciais</option></select></label>` : "";
     return `<section class="builder-card-picker" aria-label="${escapeHtml(label)}"${locked ? " data-card-locked" : ""}>
         ${locked ? count : `<div class="builder-card-toolbar">${search}${typeFilter}${order}${count}</div>`}
-        ${filterRestricted ? '<label class="builder-card-filter"><input type="checkbox" data-card-hide-restricted> Ocultar poderes indisponíveis</label>' : ""}
+        ${filterRestricted ? `<label class="builder-card-filter"><input type="checkbox" data-card-hide-restricted> ${escapeHtml(typeof filterRestricted === "string" ? filterRestricted : "Ocultar poderes indisponíveis")}</label>` : ""}
         ${split ? `<div class="builder-benefit-lists">${lists}</div>` : lists}
         <p class="builder-muted" role="status" data-card-empty${options.length ? " hidden" : ""}>Nenhuma opção encontrada.</p>
         <div class="builder-card-preview" id="${id}" popover="manual" role="region" aria-labelledby="${id}-title">
@@ -127,6 +129,7 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
     const fullText = Array.from(preview.querySelectorAll<HTMLElement>(".builder-card-title, .builder-card-source, .builder-card-description"));
     const cards = Array.from(list.querySelectorAll<HTMLElement>(".builder-card"), element => ({
         element,
+        searchName: searchKey(element.dataset.cardName ?? ""),
         fields: Array.from(element.querySelectorAll<HTMLElement>("[data-card-text]")),
         more: element.querySelector<HTMLButtonElement>(".builder-card-more")!,
         input: element.querySelector<HTMLInputElement>("input")!,
@@ -251,10 +254,10 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
         dismiss();
         syncSelection();
         rankCards();
-        const term = normalize(search?.value ?? "");
+        const term = searchKey(search?.value ?? "");
         let found = false;
-        for (const { element } of cards) {
-            element.hidden = element.hasAttribute("data-card-unavailable") || !element.dataset.cardName!.includes(term)
+        for (const { element, searchName } of cards) {
+            element.hidden = element.hasAttribute("data-card-unavailable") || !searchName.includes(term)
                 || Boolean(type?.value && (!sections.length || element.dataset.cardGroup !== "skill") && element.dataset.powerType !== type.value)
                 || Boolean(hideRestricted?.checked && element.dataset.cardGroup !== "skill" && element.hasAttribute("data-card-restricted"));
             if (!element.hidden) found = true;

@@ -1,12 +1,32 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MODULE_ID } from "@/constants";
 import { CharacterCatalog } from "@/character-builder/catalog";
-import { devotionEnergies } from "@/character-builder/devotion";
+import { availableDevotions, devotionEnergies, devotionKey } from "@/character-builder/devotion";
 import { stoneWeaponBonus } from "@/character-builder/class-proficiencies";
-import { allowsMinorDevotee, minorDeity } from "@/divindades/minor-catalog";
+import { allowsMinorDevotee, minorDeities, minorDeity } from "@/divindades/minor-catalog";
 import { isFearEffect, normalizeMinorPower } from "@/divindades/minor-grants";
 
 describe("regressão de devoção e escolhas de classe", () => {
+    it("mantém a Espada-Deus selecionável para devotos elegíveis sem acesso ao compêndio", async () => {
+        vi.stubGlobal("game", { packs: { contents: [] } });
+        try {
+            const catalog = new CharacterCatalog();
+            await catalog.load();
+            expect(catalog.deities.size).toBe(minorDeities.length);
+            const key = devotionKey("Espada Deus");
+            expect(key).toBe("a espada-deus");
+            const context = { race: "Humano", key: "", granted: [], classes: ["Guerreiro"] };
+            expect(availableDevotions(catalog, context)).toContain(key);
+            expect(availableDevotions(catalog, { ...context, classes: ["Arcanista"] })).not.toContain(key);
+            expect(availableDevotions(catalog, { ...context, classes: ["Clérigo"] })).not.toContain("akok");
+            const power = await catalog.item(catalog.deities.get(key)!.powers[0]);
+            expect(power.name).toBe("Espadachim Divino");
+            expect(power.flags?.[MODULE_ID].characterSource).toBe(minorDeity("A Espada-Deus")?.powerUuid);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it("consulta a lista de Irione e entende a grafia de Kobolds na ficha", () => {
         const irione = minorDeity("Irione")!;
         expect(allowsMinorDevotee(irione, "Dahllan", "Guerreiro")).toBe(false);

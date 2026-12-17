@@ -2,6 +2,7 @@ import { MODULE_ID } from "@/constants";
 import { warn } from "@/utils/logging";
 import { minorDeities, minorDeity, type MinorDeity } from "@/divindades/minor-catalog";
 import { normalizeMinorPower } from "@/divindades/minor-grants";
+import { SWORD_GOD, SWORD_GOD_POWER, SWORD_GOD_DESCRIPTION } from "@/divindades/sword-god";
 import { normalize } from "./rules";
 import { uniqueRaceOptions } from "./race-options";
 import { bookPrice } from "./equipment-prices";
@@ -240,11 +241,20 @@ export class CharacterCatalog {
         }
         for (const minor of minorDeities) {
             const key = normalize(minor.name);
-            const power = this.entries.get(minor.powerUuid) ?? granted.find(power => minorDeity(power.subtype) === minor);
+            let power = this.entries.get(minor.powerUuid) ?? granted.find(power => power.compendiumSource === minor.powerUuid)
+                ?? granted.find(power => minorDeity(power.subtype) === minor);
             const found = this.deities.get(key);
-            if (!power) continue;
-            if (minor.name === "O Deus do Medo" && normalize(power.name) === "medo verdadeiro") power.name = "Domínio do Medo";
-            this.deities.set(key, { name: minor.name, source: minor.source, record: found?.record, minor, powers: [power.uuid] });
+            if (minor.name === SWORD_GOD) {
+                if (power) {
+                    power.system = { ...power.system, description: { ...power.system.description, value: `<p>${SWORD_GOD_DESCRIPTION}</p>` } };
+                } else {
+                    power = makeEntry("minor:espadachim-divino", SWORD_GOD_POWER, SWORD_GOD, "concedido", minor.source, SWORD_GOD_DESCRIPTION);
+                    power.data!.flags = { [MODULE_ID]: { characterSource: minor.powerUuid } };
+                    this.entries.set(power.uuid, power);
+                }
+            }
+            if (power && minor.name === "O Deus do Medo" && normalize(power.name) === "medo verdadeiro") power.name = "Domínio do Medo";
+            this.deities.set(key, { name: minor.name, source: minor.source, record: found?.record, minor, powers: power ? [power.uuid] : [] });
         }
     }
 }

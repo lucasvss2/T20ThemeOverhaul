@@ -2,6 +2,8 @@ import { MODULE_ID } from "@/constants";
 import type { CharacterCatalog, ItemSource } from "@/character-builder/catalog";
 import { ACQUIRED_SKILL_EFFECT, POWER_SPELL_SOURCE } from "@/character-builder/acquisition-effects";
 import { normalize } from "@/character-builder/rules";
+import { minorDeity } from "./minor-catalog";
+import { SWORD_GOD, SWORD_GOD_DESCRIPTION, SWORD_GOD_POWER_KEY } from "./sword-god";
 
 export const MINOR_SPELL = "minorGrantedSpell";
 export const MINOR_FEATS = "minorDevotionFeat";
@@ -35,8 +37,14 @@ export function isFearEffect(description: string | undefined): boolean {
 }
 
 export function normalizeMinorPower(item: ItemSource): void {
-    if (!minorSource(item)) return;
     const key = normalize(item.name);
+    if (item.system.tipo === "concedido" && key === SWORD_GOD_POWER_KEY
+        && (minorSource(item) || minorDeity(item.system.subtipo)?.name === SWORD_GOD)) {
+        item.system.subtipo = SWORD_GOD;
+        item.system.description = { ...item.system.description, value: `<p>${SWORD_GOD_DESCRIPTION}</p>` };
+        item.effects = item.effects?.filter(effect => normalize(String(effect.name ?? "")) !== SWORD_GOD_POWER_KEY);
+    }
+    if (!minorSource(item)) return;
     if (key === "medo verdadeiro" || key === "dominio do medo") item.name = "Domínio do Medo";
     if (key === "despertar do gigante") {
         item.system.ativacao = { ...item.system.ativacao, execucao: "move", custo: 3 };

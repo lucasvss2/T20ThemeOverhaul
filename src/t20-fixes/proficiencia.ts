@@ -40,6 +40,7 @@ import { desertorAttackBonus, isBastardSword, isDesertor } from "@/atlas/deserto
 import { abilityProficiencies } from "@/character-builder/class-proficiencies";
 import { matchesWeaponFocus, WEAPON_FOCUS } from "@/character-builder/acquisition-effects";
 import { isComplicationPowerSuspended } from "@/character-builder/complications";
+import { isDivineSword, SWORD_GOD_POWER_KEY } from "@/divindades/sword-god";
 
 const PENALIDADE_ATAQUE = "-5";
 
@@ -176,7 +177,10 @@ export function isWeaponProficient(actor: ProfActor | null | undefined, item: Pr
     if (isInnovator(actor) && !isSuperiorOrMagic(item)) return false;
     const prof = item.system?.proficiencia;
     if (!prof) return true;
-    if (getActorWeaponProfs(actor).has(prof)) return true;
+    const profs = getActorWeaponProfs(actor);
+    if (profs.has(prof)) return true;
+    if (prof === "marcial" && profs.has("simples") && isDivineSword(item)
+        && ownedPowers(actor).some(name => normalizeName(name) === SWORD_GOD_POWER_KEY)) return true;
     if (isBastardSword(item) && actor.items?.contents.some(isDesertor)) return true;
     if (prof === "fogo" && actor.items?.contents.some(i => {
         const name = normalizeName(i.name ?? "");
