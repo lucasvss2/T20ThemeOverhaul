@@ -6,10 +6,11 @@ import { alchemyBonuses, alchemyName, getThrow, hasPower, medicineDice, throwDif
 import type { AlchemyActor, ThrowRule } from "./rules";
 import { chooseThrowArea, distanceTo } from "./placement";
 import { SLIPPERY_AREA_FLAG, slipperyAreaFlag } from "./slippery-area";
+import { FOCUSED_SKILL } from "@/character-builder/power-option";
 
 type RollPart = [string, string?, string?];
 type RollModel = { type: string; parts: RollPart[] };
-type Effect = { name?: string; origin?: string };
+type Effect = { name?: string; origin?: string; flags?: Record<string, Record<string, unknown>> };
 type Actor = FoundryActor & {
     isOwner?: boolean;
     statuses?: Set<string>;
@@ -258,6 +259,8 @@ async function quickApplication(actor: Actor, nativeRoll: Item["roll"]): Promise
 
 function powerEffectAllowed(actor: Actor, effect: Effect, application: { id?: string; type: string }) {
     const key = alchemyName(effect.name ?? "");
+    const focus = effect.flags?.[MODULE_ID]?.[FOCUSED_SKILL];
+    if (typeof focus === "string") return application.type === "pericia" && application.id === focus;
     if (["alquimista de batalha", "alquimista eximio:", "atracao pela polvora:"].some(name => key.startsWith(name))) return false;
     if (key.startsWith("infusao distante:")) return false;
     if (key === "foco em pericia" && application.type === "pericia") {

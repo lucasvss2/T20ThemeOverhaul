@@ -166,6 +166,8 @@ async function planAdvance(actor: CharacterActor, request: Request, catalog: Cha
         bindSchoolSpecialist(item, choice.specialistSchool);
         bindSchoolMaster(item, choice.masterSchool, specialistSchools);
     }
+    const configuredPower = added[ids.indexOf(choice.power)];
+    if (configuredPower) bindPowerOption(configuredPower, choice.powerOption);
     const spellPower = added.find(item => spellPowerKind(item));
     const spellPowerType = spellPowerKind(spellPower);
     if (spellPower && spellPowerType) {
@@ -449,6 +451,13 @@ async function openProgression(actor: CharacterActor, request: Request, announce
             attributeIncreases: actorAttributeIncreases(actor, request.level).history,
             knownSpellOptions: ownedSpellOptions(actor),
             spellPowerTargets: ownedSpellPowerTargets(actor),
+            powerOptionContext: {
+                proficiencies: [traits?.profArmas?.value ?? [], traits?.profArmaduras?.value ?? []].flat(),
+                focused: (actor.items?.contents ?? []).flatMap(item => {
+                    const skill = item.flags?.[MODULE_ID]?.[FOCUSED_SKILL];
+                    return typeof skill === "string" ? [skill] : [];
+                }),
+            },
             necromancy: { total: necromancy.length, necromancy: necromancy.filter(item => item.system.escola === "nec").length },
             devotion: progressionDevotion(actor, catalog),
             review: (choice, back) => reviewAdvance(actor, request, catalog, choice, owned, back, band?.lockPhysical),
@@ -536,3 +545,4 @@ export function setupProgression(): void {
     Hooks.on("updateActor", refreshSheets);
     Hooks.once("ready", () => { for (const request of requests()) seen.add(request.notice); refreshSheets(); });
 }
+import { bindPowerOption, FOCUSED_SKILL } from "./power-option";

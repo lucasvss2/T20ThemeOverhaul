@@ -41,6 +41,7 @@ import { AWAKENED_GOLEM_SOURCE, awakenGolemKind, GOLEM_PURPOSE, golemAttribute, 
 import { reviewAttributes, reviewGroups, reviewPower, reviewSchools, reviewStats } from "./review";
 import { requestAmnesiacAssignment, validAmnesiacSelection } from "./amnesiac";
 import { draconicHeritageEffect, isEscamasElementais, isHerancaDraconica, syncDraconico } from "@/heranca-draconica";
+import { bindPowerOption, choosePowerOption, powerOptionKind, powerOptionTargets, type PowerOptionContext } from "./power-option";
 
 export const CREATION_SETTING = "characterCreation";
 export interface CreationSettings { maxBase: number; variedAges: boolean; complications: boolean; attributeMethod: AttributeMethod; startingMoneyMultiplier: number }
@@ -139,6 +140,8 @@ interface Draft {
     masterSchool?: School;
     startingSpellTargets: Partial<Record<StartingSpellPowerSlot, string>>;
     spellPowers: SpellPowerPick[];
+    startingPowerOptions: Record<string, string>;
+    boundPowerOptions: { id: string; target: string }[];
     originBenefits: string[];
     amnesiacAssignment?: "assigned" | "player";
     originPowers: string[];
@@ -165,7 +168,7 @@ interface Draft {
 const initialDraft = (method: AttributeMethod): Draft => ({
     race: "", initial: "", initialDecisions: EMPTY_CLASS_DECISIONS(), origin: "", deity: "", base: 1, name: "", age: "", traits: zeroAttributes(), attributeSelection: initialAttributeSelection(method), attributeIncreases: [], racial: [], raceSelection: {}, golem: {}, ancestry: {}, ambition: "",
     alternatives: [], classSkills: [], extraSkills: [], versatile: [], versatilePower: "", almaLivreDonor: "", originBenefits: [], originPowers: [], originTrained: [], cosmopolitanPower: "", aspiranteAttribute: "", nativeWynlla: false, adultChoice: false, ageComplications: [], adultPower: "",
-    startingSpellTargets: {}, spellPowers: [],
+    startingSpellTargets: {}, spellPowers: [], startingPowerOptions: {}, boundPowerOptions: [],
     complication: "", complicationPower: "", granted: [], equipment: emptyEquipment(), image: "", token: "",
 });
 
@@ -293,6 +296,22 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
     const versatilePowers = () => [...racialPowers(), draft.versatilePower];
     const originPowers = () => [...versatilePowers(), ...draft.originPowers, draft.adultPower, draft.complicationPower];
     const specialOriginPowers = () => [...originPowers(), ...(draft.specialOrigin?.picks ?? [])];
+    const optionPowers = () => [...specialOriginPowers(), ...draft.granted];
+    const optionContext = (except: string): PowerOptionContext => {
+        const profile = classProficiencies(klass().name);
+        const powers = optionPowers();
+        const abilities = abilityProficiencies([...powers, ...classAbilities(catalog, klass().name, 1)].map(id => catalog.entries.get(id)?.name ?? ""));
+        const picked = (kind: NonNullable<ReturnType<typeof powerOptionKind>>) => powers.flatMap(id => {
+            const target = draft.startingPowerOptions[id];
+            return id !== except && target && powerOptionKind(catalog.entries.get(id)?.name ?? "") === kind ? [target] : [];
+        });
+        return {
+            trained: new Set([...guaranteedTrained(), ...draft.originTrained, ...(draft.trade ? [draft.trade] : []), ...picked("training")]),
+            proficiencies: [...profile.weapons, ...profile.armor, ...abilities.weapons, ...abilities.armor, ...picked("proficiency"),
+                ...(draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!)) ? ["esc"] : [])],
+            focused: picked("focus"),
+        };
+    };
     const hasAlmaLivre = (picks: string[]) => picks.some(id => normalize(catalog.entries.get(id)?.name ?? "") === ALMA_LIVRE);
     const almaLivreStep = (picks: () => string[], earlier: () => string[] = () => []): Step => ({
         show: async back => {
@@ -551,6 +570,12 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
         { show: back => chooseDevotionEnergy(draft.deity, "Criar personagem", draft.devotionEnergy,
             energy => { draft.devotionEnergy = energy; }, back) },
         almaLivreStep(() => draft.granted, specialOriginPowers),
+        ...(["training", "proficiency", "focus"] as const).map(kind => ({ show: async (back: boolean) => {
+            const power = optionPowers().find(id => powerOptionKind(catalog.entries.get(id)?.name ?? "") === kind);
+            if (!power) return "skip" as const;
+            return choosePowerOption("Criar personagem", catalog.entries.get(power)!.name, optionContext(power), draft.startingPowerOptions[power],
+                target => { draft.startingPowerOptions[power] = target; }, back);
+        } })),
     ];
 }
 
@@ -882,14 +907,31 @@ async function planCreation(catalog: CharacterCatalog, draft: Draft, settings: C
         ...draft.versatile, ...(draft.golem.skills ?? []), ...ancestryBenefitSkill(draft.ancestry), ...draft.originTrained]);
     if (draft.trade && trained.delete("ofic")) trained.add(draft.trade);
     if (draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!))) trained.add("guer");
+    draft.boundPowerOptions = [...ids].flatMap(id => {
+        const target = draft.startingPowerOptions[id];
+        if (!target || !powerOptionKind(catalog.entries.get(id)?.name ?? "")) return [];
+        ids.delete(id);
+        return [{ id, target }];
+    });
+    const pickedOptions = (kind: NonNullable<ReturnType<typeof powerOptionKind>>) => draft.boundPowerOptions
+        .filter(({ id }) => powerOptionKind(catalog.entries.get(id)?.name ?? "") === kind).map(({ target }) => target);
+    const additionalContext = (): PowerOptionContext => {
+        const profile = classProficiencies(initial.name);
+        const abilities = abilityProficiencies(knownPowers());
+        return { trained: new Set([...trained, ...pickedOptions("training")]), focused: pickedOptions("focus"),
+            proficiencies: [...profile.weapons, ...profile.armor, ...abilities.weapons, ...abilities.armor, ...pickedOptions("proficiency"),
+                ...(draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!)) ? ["esc"] : [])] };
+    };
     const powerAccess = {
         get paladinDevotion() { return devotionPowerAccess(catalog, draft.deity).paladinDevotion; },
         get deity() { return devotionPowerAccess(catalog, draft.deity).deity; },
         get shieldProficiency() { return classProficiencies(initial.name).armor.includes("esc")
-            || abilityProficiencies(knownPowers()).armor.includes("esc") || draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!)); },
+            || abilityProficiencies(knownPowers()).armor.includes("esc") || pickedOptions("proficiency").includes("esc")
+            || draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!)); },
         get specialistSchools() { return draft.specialistSchool ? [draft.specialistSchool] : []; },
     };
-    const knownPowers = () => new Set([...ids, ...draft.spellPowers.map(pick => pick.powerId)].map(id => normalize(catalog.entries.get(id)?.name ?? "")));
+    const knownPowers = () => new Set([...ids, ...draft.spellPowers.map(pick => pick.powerId), ...draft.boundPowerOptions.map(pick => pick.id)]
+        .map(id => normalize(catalog.entries.get(id)?.name ?? "")));
     const knownSpellOptions = () => spellCards(catalog.list(entry => entry.type === "magia" && ids.has(entry.uuid)));
     const chooseSchool = () => chooseSpecialistSchool("Criar personagem", school => { draft.specialistSchool = school; }, draft.specialistSchool);
     const chooseMaster = () => chooseMasterSchool("Criar personagem", powerAccess.specialistSchools,
@@ -970,7 +1012,8 @@ async function planCreation(catalog: CharacterCatalog, draft: Draft, settings: C
         const classLevel = plans.get(choice.classId) ?? 1;
         const kind = spellPowerKind(catalog.entries.get(choice.power));
         if (kind && choice.spellPowerTarget) draft.spellPowers.push({ kind, powerId: choice.power, spellId: choice.spellPowerTarget });
-        for (const id of levelGrantedItems(catalog, className, classLevel, choice)) if (!kind || id !== choice.power) ids.add(id);
+        if (choice.powerOption) draft.boundPowerOptions.push({ id: choice.power, target: choice.powerOption });
+        for (const id of levelGrantedItems(catalog, className, classLevel, choice)) if (id !== choice.power || !kind && !choice.powerOption) ids.add(id);
         applyKnightExchange();
         const casting = spellAllowance(className, classLevel, choice.castingPath);
         for (const id of spells) {
@@ -999,13 +1042,14 @@ async function planCreation(catalog: CharacterCatalog, draft: Draft, settings: C
     const choices = (classCounts: ReadonlyMap<string, number>, level: number, options: Option[], preselected?: LevelChoice) => {
         const necromancy = [...spellClasses].filter(([, klass]) => klass === "necromante");
         return chooseLevel({ catalog,
-        classes: options, classCounts, level, known: knownPowers(), attrs, trained,
+        classes: options, classCounts, level, known: knownPowers(), attrs, trained: new Set(additionalContext().trained),
         title: `Criar personagem · Nível ${level} de ${final}`, lockPhysical: band?.lockPhysical,
         schools: spellSchools, decisions: classDecisions, preselected, draft: levels.get(level), divineCircle: catalog.deities.get(draft.deity)?.minor?.status,
         powerAccess: { ...powerAccess, almaLivre, canCast: [...classCounts].some(([id, count]) => classCanCastSpells(catalog.entries.get(id)!.name, count)) },
         koboldTalentTiers,
         attributeIncreases: draft.attributeIncreases,
         knownSpellOptions: knownSpellOptions(), spellPowerTargets: draft.spellPowers,
+        powerOptionContext: additionalContext(),
         requiredSpells: level === 1 ? draft.spellPowers.filter(pick => pick.kind === "focus" && !ids.has(pick.spellId)).map(pick => pick.spellId) : undefined,
         necromancy: { total: necromancy.length, necromancy: necromancy.filter(([id]) => catalog.entries.get(id)?.system.escola === "nec").length },
         ...(preselected ? {} : { devotion: { key: draft.deity, granted: draft.granted, energy: draft.devotionEnergy, race: race.name,
@@ -1043,7 +1087,8 @@ async function planCreation(catalog: CharacterCatalog, draft: Draft, settings: C
                 && (isAttributeIncrease(entry) ? availableIncreases.length > 0 : spellPowerKind(entry) === "focus" || !known.has(normalize(entry.name))),
                 { ...powerAccess, canCast: [...plans].some(([id, count]) => classCanCastSpells(catalog.entries.get(id)!.name, count)) })) {
                 const kind = spellPowerKind(entry);
-                if (!kind || availableSpellTargets(kind).length) allowed.set(entry.uuid, entry);
+                const option = powerOptionKind(entry.name);
+                if ((!kind || availableSpellTargets(kind).length) && (!option || powerOptionTargets(option, additionalContext()).length)) allowed.set(entry.uuid, entry);
             }
         }
         const raise = [...allowed.values()].find(isAttributeIncrease);
@@ -1073,6 +1118,12 @@ async function planCreation(catalog: CharacterCatalog, draft: Draft, settings: C
         if (spellPower) {
             const result = await chooseSpellPowerTarget(spellPower, availableSpellTargets(spellPower), "Criar personagem",
                 spellId => { draft.spellPowers.push({ kind: spellPower, powerId: draft.cosmopolitanPower, spellId, slot: "cosmopolitan" }); });
+            if (result !== "next") return;
+        } else if (powerOptionKind(chosenPower.name)) {
+            const result = await choosePowerOption("Criar personagem", chosenPower.name, additionalContext(), draft.startingPowerOptions[chosenPower.uuid], target => {
+                draft.startingPowerOptions[chosenPower.uuid] = target;
+                draft.boundPowerOptions.push({ id: chosenPower.uuid, target });
+            });
             if (result !== "next") return;
         } else ids.add(draft.cosmopolitanPower);
         if (isSchoolSpecialist(chosenPower) && await chooseSchool() !== "next") return;
@@ -1248,6 +1299,16 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
     for (const increase of draft.attributeIncreases) {
         const item = await attributeIncreaseItem(catalog, increase);
         item._id = randomID();
+        grants.push(item);
+    }
+    for (const { id, target } of draft.boundPowerOptions) {
+        const item = await catalog.item(id);
+        item._id = randomID();
+        bindPowerOption(item, target);
+        if (complicationId && id === draft.complicationPower && target === draft.startingPowerOptions[id]) {
+            (item.flags ??= {})[MODULE_ID] = { ...item.flags[MODULE_ID],
+                [COMPLICATION_POWER_FLAG]: { complicationId, classId: initialClassId, classSource: draft.initial } };
+        }
         grants.push(item);
     }
     grants.push(...await racialSpells(catalog, race, draft.raceSelection, grants));

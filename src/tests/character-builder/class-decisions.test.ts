@@ -14,6 +14,23 @@ function catalogWith(...entries: CatalogEntry[]): CharacterCatalog {
 }
 
 describe("decisões de habilidades de classe", () => {
+    it.each([
+        ["Arcanista", 1, "Caminho do Arcanista: Bruxo", "Caminho do Arcanista"],
+        ["Cavaleiro", 5, "Caminho do Cavaleiro: Montaria", "Caminho do Cavaleiro"],
+        ["Duelista", 2, "Escola de Duelo: Tiro", "Escola de Duelo"],
+        ["Frade", 5, "Dádiva da Fé: Cura", "Dádiva da Fé"],
+        ["Místico", 6, "Afinidade Expandida", "Afinidade Evoluída"],
+        ["Paladino", 5, "Bênção da Justiça: Montaria Sagrada", "Bênção da Justiça"],
+        ["Treinador", 1, "Tipo: Animal", "Tipo do melhor amigo"],
+        ["Treinador", 5, "Treino Intensivo (Treinador)", "Treino Especializado"],
+        ["Vassalo", 9, "Lorde: Caminho do Governante", "Caminho de Lorde"],
+    ] as const)("oferece a decisão própria de %s no nível de classe %i", (klass, level, name, label) => {
+        const branch = power(name, klass);
+        const catalog = catalogWith(branch, { ...power(name, "Outra Classe"), uuid: "other" });
+        expect(classPath(catalog, klass, level)).toEqual({ label, entries: [branch] });
+        expect(classPath(catalog, klass, level + 1)).toBeUndefined();
+    });
+
     it("oferece apenas as escolhas da classe no nível dela em que são adquiridas", () => {
         const catalog = catalogWith(power("Caminho do Arcanista: Feiticeiro", "Arcanista"), power("Caminho do Cavaleiro: Bastião", "Cavaleiro"),
             power("Caminho do Cavaleiro: Montaria", "Cavaleiro"), power("Bênção da Justiça: Égide Sagrada", "Paladino"),

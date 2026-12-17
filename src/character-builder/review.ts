@@ -5,6 +5,7 @@ import type { ItemSource } from "./catalog";
 import { MODULE_ID } from "@/constants";
 import { SCHOOLS, validSchools } from "./spell-schools";
 import { WYNLLA_SPELL_FLAG } from "@/atlas/wynlla-rules";
+import { powerOptionLabel } from "./power-option";
 
 export interface ReviewStat { key: string; label: string; value: string | number | undefined }
 export interface ReviewGroup { label: string; items: readonly string[] }
@@ -29,7 +30,7 @@ export function reviewAttributes(actor: CharacterActor | undefined): string {
 export function reviewPower(item: ItemSource, findSpell: (id: string) => string | undefined): string {
     const flags = item.flags?.[MODULE_ID];
     const spell = flags?.spellPowerTarget ?? flags?.[WYNLLA_SPELL_FLAG];
-    const details = typeof spell === "string" ? findSpell(spell) : reviewSchools([flags?.spellSpecialistSchool ?? flags?.spellMasterSchool]);
+    const details = typeof spell === "string" ? findSpell(spell) : powerOptionLabel(item) ?? reviewSchools([flags?.spellSpecialistSchool ?? flags?.spellMasterSchool]);
     return [item.name, details].filter(Boolean).join(" · ");
 }
 
