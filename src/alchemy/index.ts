@@ -266,6 +266,7 @@ function powerEffectAllowed(actor: Actor, effect: Effect, application: { id?: st
     if (Array.isArray(selected)) {
         const skill = actor.system?.pericias?.[application.id ?? ""];
         const trade = skill?.label?.match(/^Ofício:\s*(.+)$/i)?.[1];
+        if (effect.flags?.[MODULE_ID]?.minimumSkillBonus) return application.type === "pericia" && selected.includes(application.id);
         return application.type === "pericia" && (skillEffectApplies(selected, application.id, skill?.treinado === true)
             || Boolean(trade && skillEffectApplies(selected, `trade:${trade}`, skill?.treinado === true)));
     }

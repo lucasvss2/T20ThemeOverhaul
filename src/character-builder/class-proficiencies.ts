@@ -1,4 +1,5 @@
 import { normalize } from "./rules";
+import { MODULE_ID } from "@/constants";
 
 interface ClassItem {
     name?: string;
@@ -12,6 +13,17 @@ export function initialClass(items: Iterable<ClassItem>): ClassItem | undefined 
 }
 
 export const STONE_WEAPONS = ["Adaga", "Azagaia", "Clava", "Funda", "Lança", "Machadinha", "Tacape"];
+
+export function stoneWeaponBonus(actor: Pick<FoundryActor, "flags"> & { items?: { contents: readonly { name?: string; type?: string }[] } },
+    item: { name?: string; type?: string; system?: { proficiencia?: unknown }; _stats?: { compendiumSource?: string } }): number {
+    if (item.type !== "arma" || !actor.items?.contents.some(power => power.type === "poder" && normalize(power.name ?? "") === "machado de pedra")) return 0;
+    const name = normalize(item.name ?? "");
+    const decisions = actor.flags?.[MODULE_ID]?.characterClassDecisions as Record<string, { stoneWeapon?: string; stoneWeaponName?: string }> | undefined;
+    const decision = decisions?.["machado de pedra"];
+    return Number(item.system?.proficiencia === "natural" || name === "ataque desarmado" || STONE_WEAPONS.map(normalize).includes(name)
+        || Boolean(decision?.stoneWeaponName && normalize(decision.stoneWeaponName) === name)
+        || Boolean(decision?.stoneWeapon && decision.stoneWeapon === item._stats?.compendiumSource));
+}
 
 // Jogo do Ano, pp. 32–82, Heróis de Arton, pp. 24–46, Deuses de Arton (Frade),
 // e Dragão Brasil 199, 223 e 231 para as classes respectivas do catálogo.
@@ -37,7 +49,7 @@ export function abilityProficiencies(names: Iterable<string>) {
     const has = (name: string) => powers.includes(name);
     const lightFirearms = powers.some(name => /^(?:escola de tiro|escola de duelo: (?:escola de )?tiro)$/.test(name));
     return {
-        weapons: has("pistoleiro") ? ["fogo"] : [],
+        weapons: has("pistoleiro") || has("polvora sagrada") ? ["fogo"] : [],
         armor: [...(has("escudeiro aprendiz") || has("couraceiro") ? ["pes"] : []), ...(has("couraceiro") ? ["esc"] : [])],
         namedWeapons: [...(has("machado de pedra") ? STONE_WEAPONS : []), ...(has("arma ancestral") ? ["Katana"] : []), ...(has("daisho") ? ["Wakizashi"] : []),
             ...(lightFirearms ? ["Pistola"] : [])],

@@ -1,4 +1,5 @@
-import { normalize } from "@/character-builder/rules";
+import { MODULE_ID } from "@/constants";
+import { classFamily, normalize } from "@/character-builder/rules";
 import { minorObligations } from "./minor-obligations";
 
 // Guia de Deuses Menores, pp. 5–51 e 54–55. Entradas sem ID do Guia vêm de Deuses de Arton.
@@ -36,7 +37,7 @@ const entries: Array<[name: string, status: number, page: number, devotees: stri
     ["Hurlaagh", 3, 25, "goblin,hobgoblin,minotauro,orc,barbaro,cacador,cavaleiro,guerreiro", "vv5OsT85Qhkaym62"],
     ["Hydora", 4, 26, "elfo,kallyanach,kliren,naidora,qareen,silfide,suraggel,tengu,arcanista,bardo,cacador,cavaleiro,guerreiro,inventor", "Leeuvo4iYsawMLfv"],
     ["Inghlblhpholstgt", 3, 27, "dahllan,goblin,lefou,sereia/tritao,tabrachi,trog,arcanista,barbaro,cacador,druida,ladino,treinador", "PMF06GWlGDeaoIl6"],
-    ["Irione", 3, 28, "dahllan,goblin,lefou,sereia/tritao,tabrachi,trog,arcanista,barbaro,cacador,druida,ladino,treinador", "mBBQlkya7X7Y8exj"],
+    ["Irione", 3, 28, "elfo,harpia,medusa,nagah,naidora,sereia/tritao,silfide,suraggel,arcanista,bardo,bucaneiro,ladino,lutador,nobre", "mBBQlkya7X7Y8exj"],
     ["Jandra", 2, 29, "aggelus,anao,elfo,golem,hynne,minotauro,bardo,cavaleiro,nobre", "GiC6H1pYg8k8BTPA"],
     ["Klangor", 4, 29, "aggelus,anao,cavaleiro,guerreiro,inventor,paladino", "t8bGOAuWy7EiVbil"],
     ["Kurur Lianth", 1, 30, "qareen,suraggel,trog,barbaro,bardo,druida,guerreiro,lutador", "lS30DwM9z1W3eVIo"],
@@ -76,6 +77,7 @@ export interface MinorDeity {
     devotees: readonly string[];
     powerUuid: string;
     obligations: string;
+    energy?: "positiva" | "negativa" | "qualquer";
 }
 
 const additionalPowers: Record<string, string> = {
@@ -84,11 +86,18 @@ const additionalPowers: Record<string, string> = {
     Tibar: "Compendium.suplementos-de-arton.deuses-de-arton.Item.yGFPij0bwYdAgTE0",
 };
 
+const positiva = new Set(["Akok", "Artaphan", "Ayllana", "Beluhga", "Caerdellach", "Gratissa", "Hippion", "Klangor", "Laan", "Lupan", "O Deus Cristal de Urielka", "Sunnary", "Ur"]);
+const negativa = new Set(["Garth", "Hurlaagh", "Kurur Lianth", "Lamashtu", "Luvithy", "Mzzileyn", "O Deus do Medo", "Piscigeros", "Sartan", "Sckhar", "Yasshara", "Zadbblein"]);
+
+export const DRUMAK_CLASSES = "minorDevotion.drumakClasses";
+export const DEFAULT_DRUMAK_CLASSES = "Bárbaro, Bucaneiro, Caçador, Cavaleiro, Guerreiro, Lutador, Paladino";
+
 export const minorDeities = entries.map(([name, status, page, devotees, powerId]): MinorDeity => ({
     name, status, devotees: devotees.split(","),
     source: `${powerId ? "Guia de Deuses Menores" : "Deuses de Arton"}, p. ${page}`,
     powerUuid: powerId ? `Compendium.suplementos-de-arton.guia-de-deuses-menores.Item.${powerId}` : additionalPowers[name],
     obligations: minorObligations[name],
+    energy: !powerId ? undefined : positiva.has(name) ? "positiva" : negativa.has(name) ? "negativa" : "qualquer",
 }));
 
 const byName = new Map(minorDeities.map(entry => [normalize(entry.name), entry]));
@@ -104,10 +113,14 @@ export function isDivineClass(name: string): boolean {
 }
 
 export function allowsMinorDevotee(deity: MinorDeity, ancestry: string, className: string): boolean {
-    const race = normalize(ancestry).split(" - ")[0].split(" (")[0];
+    const race = normalize(ancestry).split(" - ")[0].split(" (")[0].replace(/^kobolds$/, "kobold");
     const role = normalize(className);
     if (deity.devotees.includes("-")) return false;
     if (role === "clerigo" || role === "frade") return true;
+    if (deity.name === "Drumak") {
+        const allowed = typeof game === "undefined" ? DEFAULT_DRUMAK_CLASSES : game.settings?.get(MODULE_ID, DRUMAK_CLASSES) ?? DEFAULT_DRUMAK_CLASSES;
+        return String(allowed).split(",").map(normalize).includes(classFamily(role));
+    }
     if (role === "paladino" || role === "druida") return deity.devotees.includes(role);
     return deity.devotees.includes("*") || deity.devotees.includes(race)
         || (["sereia", "tritao"].includes(race) && deity.devotees.includes("sereia/tritao"))

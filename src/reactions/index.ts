@@ -19,6 +19,7 @@
 import { MODULE_ID } from "@/constants";
 import { log, warn } from "@/utils/logging";
 import { consumeNecromancySacrifice, isInitiate, necromancySacrifice } from "@/npc-necromancy";
+import { spendSwarmCreature, swarmEffect, SWARM_REACTION } from "@/divindades/minor-actions";
 
 export interface DefenseReaction {
     label:    string;
@@ -252,6 +253,7 @@ export const POSTDAMAGE_REACTIONS: Record<string, PostDamageReaction> = {
     "campo de forca":      { label: "Campo de Força",      kind: "flat",        pm: 4, flat: 30 },
     "bloqueio brutal":     { label: "Bloqueio Brutal",     kind: "roll-weapon", pm: 2 },
     "rilhar os dentes":    { label: "Rilhar os Dentes",    kind: "flat-attr",   pm: 1, flatBase: 5, flatAttr: "con", note: "dano corpo a corpo" },
+    [SWARM_REACTION]:      { label: "Gastar um texugo alado", kind: "flat", pm: 0, flat: 5 },
 };
 
 function pmOf(actor: ActorLike): number {
@@ -291,7 +293,7 @@ export function getPostDamageReactions(opts: {
     if (!actor) return [];
     const pm = pmOf(actor);
     const currentRoundKey = opts.currentRoundKey ?? roundKey();
-    if (!reactionAvailable(actor.getFlag?.(MODULE_ID, REACTION_USED_FLAG), currentRoundKey)) return [];
+    const availableThisRound = reactionAvailable(actor.getFlag?.(MODULE_ID, REACTION_USED_FLAG), currentRoundKey);
 
     const out: PostDamageOption[] = [];
     const seen = new Set<string>();
@@ -299,6 +301,7 @@ export function getPostDamageReactions(opts: {
         if (it.type !== "poder" && it.type !== "magia") continue;
         const n = normalizeName(it.name ?? "");
         if (!Object.prototype.hasOwnProperty.call(POSTDAMAGE_REACTIONS, n) || seen.has(n)) continue;
+        if (n === SWARM_REACTION ? !swarmEffect(actor as unknown as FoundryActor) : !availableThisRound) continue;
         const available = n === "sacrificar servo" && isInitiate(actor) ? necromancySacrifice(actor) : null;
         if (n === "sacrificar servo" && isInitiate(actor) && !available) continue;
         const reg: PostDamageReaction = available
@@ -361,6 +364,10 @@ function meleeDamageFormula(actor: AnyActor): string {
 
 /** Quanto PM gastar e qual a redução final (resolve rolagem se necessário). */
 export async function computePostDamageReduction(key: string, damage: number, actor: AnyActor): Promise<{ final: number; pmSpent: number; desc: string; rollHtml?: string }> {
+    if (key === SWARM_REACTION) {
+        const spent = damage > 0 && await spendSwarmCreature(actor as unknown as FoundryActor);
+        return { final: spent ? Math.max(0, damage - 5) : damage, pmSpent: 0, desc: spent ? "RD 5 (um texugo)" : "nenhum texugo gasto" };
+    }
     if (key === "sacrificar servo" && isInitiate(actor)) {
         if (damage <= 0) return { final: 0, pmSpent: 0, desc: "nenhum dano a reduzir" };
         const reduction = await consumeNecromancySacrifice(actor);
@@ -432,7 +439,7 @@ export async function finalizePostDamageReaction(opts: {
 
     try {
         const curKey = roundKey();
-        if (curKey) await actor.setFlag?.(MODULE_ID, REACTION_USED_FLAG, curKey);
+        if (curKey && opts.key !== SWARM_REACTION) await actor.setFlag?.(MODULE_ID, REACTION_USED_FLAG, curKey);
         if (reg.status) await actor.toggleStatusEffect?.(reg.status, { active: true });
     } catch (err) {
         warn(`reactions: falha ao marcar uso/condição pós-dano:`, err);

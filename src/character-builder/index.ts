@@ -10,6 +10,8 @@ import { MAX_LEVEL } from "./rules";
 import { startingFunds } from "./equipment-market";
 import { registerStartingMoneyRoll, resetPlayerStartingMoney } from "./equipment-roll";
 import { setupMinorDevotion } from "@/divindades/minor-runtime";
+import { setupMinorActions } from "@/divindades/minor-actions";
+import { DEFAULT_DRUMAK_CLASSES, DRUMAK_CLASSES } from "@/divindades/minor-catalog";
 import { setupClassComplicationPowers } from "./complications";
 import { setupAlmaLivreSelection } from "./alma-livre";
 import { setupGolemRuntime } from "./golem-runtime";
@@ -63,6 +65,8 @@ class CreationSettingsMenu extends foundry.applications.api.ApplicationV2 {
 
 export function setupCharacterBuilder(): void {
     game.settings.register(MODULE_ID, CREATION_SETTING, { scope: "world", type: Object, default: CREATION_DEFAULTS, config: false });
+    game.settings.register(MODULE_ID, DRUMAK_CLASSES, { scope: "world", type: String, default: DEFAULT_DRUMAK_CLASSES, config: true,
+        name: "Classes combatentes aceitas por Drumak", hint: "Informe as classes reconhecidas pelo mestre como combatentes físicos, separadas por vírgulas." });
     registerCreationAttributeRolls();
     registerStartingMoneyRoll();
     registerAmnesiacAssignment();
@@ -83,6 +87,7 @@ export function setupCharacterBuilder(): void {
     setupProgression();
     setupAlmaLivreSelection();
     setupMinorDevotion();
+    setupMinorActions();
     setupClassComplicationPowers();
     setupGolemRuntime();
 }

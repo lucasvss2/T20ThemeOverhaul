@@ -120,7 +120,8 @@ export function actorDevotionGrants(catalog: CharacterCatalog, key: string, item
     for (const item of items) {
         const marked = item.flags?.[MODULE_ID]?.[DEVOTION_GRANT];
         if (marked === key || !marked && item.system.tipo === "concedido" && devotionKey(String(item.system.subtipo ?? "")) === key) {
-            const id = powers.find(id => normalize(catalog.entries.get(id)!.name) === normalize(item.name));
+            const id = powers.find(id => normalize(catalog.entries.get(id)!.name) === normalize(item.name)
+                || key === "o deus do medo" && normalize(item.name) === "medo verdadeiro");
             if (id) owned.set(id, item);
         }
     }
@@ -129,9 +130,11 @@ export function actorDevotionGrants(catalog: CharacterCatalog, key: string, item
 
 export function validateDevotion(catalog: CharacterCatalog, context: DevotionContext, choice: DevotionChoice, nextClass?: string): boolean {
     if (!availableDevotions(catalog, context, nextClass).includes(choice.key)) return false;
-    if (choice.key === PANTHEON && (!validDevotionEnergy(choice.energy) || context.key === PANTHEON && context.energy && choice.energy !== context.energy)) return false;
-    if (choice.key !== PANTHEON && choice.energy !== undefined) return false;
-    const limit = grantedLimit(catalog, choice.key, [...context.classes, ...(nextClass ? [nextClass] : [])]);
+    const classes = [...context.classes, ...(nextClass ? [nextClass] : [])];
+    const energies = devotionEnergies(catalog, choice.key, classes);
+    if (energies.length ? !choice.energy || !energies.includes(choice.energy) : choice.energy !== undefined) return false;
+    if (energies.length === 2 && context.key === choice.key && context.energy && choice.energy !== context.energy) return false;
+    const limit = grantedLimit(catalog, choice.key, classes);
     const powers = devotionPowers(catalog, choice.key);
     const prior = choice.key === context.key ? context.granted.filter(id => powers.includes(id)) : [];
     return new Set(choice.granted).size === Math.max(limit, prior.length) && choice.granted.length === new Set(choice.granted).size
@@ -142,12 +145,20 @@ export function validDevotionEnergy(value: unknown): value is DevotionEnergy {
     return value === "positiva" || value === "negativa";
 }
 
-export async function chooseDevotionEnergy(key: string, title: string, selected: DevotionEnergy | undefined,
+export function devotionEnergies(catalog: CharacterCatalog, key: string, classes: readonly string[]): DevotionEnergy[] {
+    if (key === PANTHEON) return ["positiva", "negativa"];
+    const energy = catalog.deities.get(key)?.minor?.energy;
+    if (!energy || !classes.some(name => faithRole(name) === "clerigo")) return [];
+    return energy === "qualquer" ? ["positiva", "negativa"] : [energy];
+}
+
+export async function chooseDevotionEnergy(catalog: CharacterCatalog, key: string, classes: readonly string[], title: string, selected: DevotionEnergy | undefined,
     save: (energy?: DevotionEnergy) => void, back = false, close?: string) {
-    if (key !== PANTHEON) { save(undefined); return "skip" as const; }
+    const options = devotionEnergies(catalog, key, classes);
+    if (options.length < 2) { save(options[0]); return "skip" as const; }
     let energy: FormDataEntryValue | null;
     return step({ title: `${title} · Canalizar Energia`, back, close,
-        content: select("devotionEnergy", "Energia do Panteão", [{ value: "positiva", label: "Positiva" }, { value: "negativa", label: "Negativa" }], selected ?? "", { required: true }),
+        content: select("devotionEnergy", devotionLabel(catalog, key), [{ value: "positiva", label: "Positiva" }, { value: "negativa", label: "Negativa" }], selected ?? "", { required: true }),
         save(data) { energy = data.get("devotionEnergy"); if (validDevotionEnergy(energy)) save(energy); },
         validate() { if (!validDevotionEnergy(energy)) return "Escolha energia positiva ou negativa."; },
     });
@@ -162,7 +173,7 @@ export function chooseDevotion(catalog: CharacterCatalog, available: readonly st
         if (value === PANTHEON) return { value, label: "Panteão", description: "Você cultua o Panteão e usa armas que não derramam sangue. Não recebe poderes concedidos." };
         const card = entryCard({ value, label: deity?.name ?? value, source: deity?.source }, catalog.entries.get(deity?.record ?? ""));
         const minor = deity?.minor;
-        return minor ? { ...card, description: `Status divino ${minor.status}\n\nObrigações e Restrições\n${minor.obligations}` } : card;
+        return minor ? { ...card, description: `Status divino ${minor.status}${minor.energy ? ` · Canalização ${minor.energy}` : ""}\n\nObrigações e Restrições\n${minor.obligations}` } : card;
     });
     let picked = "";
     return step({ title: `${title} · Divindade`, back, close, content: cardPicker("deity", "Divindade", options, selected), setup: wireCardPickers,
@@ -209,10 +220,11 @@ export async function devotionItemSource(catalog: CharacterCatalog, key: string,
     item.name = name;
     item.system.description = { value: minor ? `<p>Status divino ${minor.status}. Um poder concedido. Magias divinas até o ${minor.status}º círculo.</p>
         <p><strong>Obrigações e Restrições.</strong> ${escapeHtml(minor.obligations)}</p>
-        ${key === "cette" ? "<p>Símbolo sagrado. Flecha com folhas verdes. Arma preferida. Arco longo. Canalização. Qualquer.</p>" : ""}`
+        ${minor.energy ? `<p>Canalização · ${energy ?? minor.energy}.</p>` : ""}
+        ${key === "cette" ? "<p>Símbolo sagrado. Flecha com folhas verdes. Arma preferida. Arco longo.</p>" : ""}`
         : `<p>Obrigações e Restrições. Não use armas de corte ou perfuração. A arma preferida é a maça. Energia canalizada · ${energy ?? "a escolher"}.</p>` };
     item.flags = { ...item.flags, [MODULE_ID]: { ...item.flags?.[MODULE_ID], divindade: {
         nome: name, poderes: deity?.powers.map(id => catalog.entries.get(id)?.name).filter(Boolean) ?? [], powerUuids: deity?.powers ?? [], automacao: null,
-    }, ...(minor ? { minorDeity: true } : {}) } };
+    }, ...(minor ? { minorDeity: true } : {}), ...(energy ? { [DEVOTION_ENERGY]: energy } : {}) } };
     return item;
 }

@@ -4,6 +4,7 @@ import { cardPicker, entryCard, wireCardPickers, type CardOption } from "./cards
 import { step, type Step } from "./dialog";
 import { normalize, spellAllowance } from "./rules";
 import { SCHOOLS, validSchools } from "./spell-schools";
+import { STONE_WEAPONS } from "./class-proficiencies";
 
 export const CLASS_DECISIONS_FLAG = "characterClassDecisions";
 
@@ -17,6 +18,10 @@ export interface ClassDecisions {
     terrains?: Record<number, string>;
     schools?: string[];
     milestones?: Record<number, string>;
+    companionTricks?: Record<number, string[]>;
+    capturedPowers?: Record<number, { deity: string; power?: string }>;
+    stoneWeapon?: string;
+    stoneWeaponName?: string;
 }
 
 const dragons: Record<LinhagemElement, string> = { acido: "Ácido", eletricidade: "Eletricidade", fogo: "Fogo", frio: "Frio" };
@@ -60,14 +65,16 @@ export function classDecisionTraining(catalog: CharacterCatalog, choice: ClassDe
 }
 
 export function classDecisionItems(choice: ClassDecisions): string[] {
-    return [choice.path, choice.lineage, ...Object.values(choice.milestones ?? {})].filter((value): value is string => Boolean(value));
+    return [choice.path, choice.lineage, ...Object.values(choice.milestones ?? {}), ...Object.values(choice.companionTricks ?? {}).flat()]
+        .filter((value): value is string => Boolean(value));
 }
 
 export function decisionData(choice: ClassDecisions): Partial<ClassDecisions> {
-    const { path, lineage, dragonElement, affinity, secondaryAffinity, patron, milestones, terrains } = choice;
+    const { path, lineage, dragonElement, affinity, secondaryAffinity, patron, milestones, terrains, companionTricks, capturedPowers, stoneWeapon, stoneWeaponName } = choice;
     return { ...(path ? { path } : {}), ...(lineage ? { lineage } : {}), ...(dragonElement ? { dragonElement } : {}),
         ...(affinity ? { affinity } : {}), ...(secondaryAffinity ? { secondaryAffinity } : {}), ...(patron ? { patron } : {}),
-        ...(milestones ? { milestones } : {}), ...(terrains ? { terrains } : {}) };
+        ...(milestones ? { milestones } : {}), ...(terrains ? { terrains } : {}), ...(companionTricks ? { companionTricks } : {}),
+        ...(capturedPowers ? { capturedPowers } : {}), ...(stoneWeapon ? { stoneWeapon, stoneWeaponName } : {}) };
 }
 
 export function recordedClassDecisions(catalog: CharacterCatalog, className: string, saved: ClassDecisions | undefined, known: ReadonlySet<string>): ClassDecisions {
@@ -84,6 +91,7 @@ export function recordedClassDecisions(catalog: CharacterCatalog, className: str
             })?.uuid;
         }
     }
+    if (key === "treinador" && !decisions.path) decisions.path = owned(classPath(catalog, key, 1)?.entries ?? []) ?? "";
     const rule = pathRules[key];
     if (rule && rule.level > 1 && !catalog.entries.has(decisions.milestones[rule.level] ?? "")) {
         const entries = classPath(catalog, key, rule.level)?.entries ?? [];
@@ -116,6 +124,7 @@ export function classDecisionSteps(args: {
     existingSchools?(name: string): string[];
     recorded?(): ClassDecisions;
     onSave?(): void;
+    qualifiesCaptured?(entry: CatalogEntry): boolean;
 }): Step[] {
     const { catalog } = args;
     const select = (back: boolean, key: string, label: string, options: CardOption[], selected: string, save: (value: string) => void) => step({
@@ -144,6 +153,61 @@ export function classDecisionSteps(args: {
                     delete current.patron;
                 }
             });
+        } },
+        { show: async back => {
+            const level = args.level();
+            if (normalize(args.className()) !== "treinador" || (level - 1) % 3 !== 0) return "skip";
+            const current = args.choices();
+            const past = args.recorded?.();
+            const type = normalize(catalog.entries.get(current.path || past?.path || "")?.name.split(":").at(-1)?.trim() ?? "");
+            const known = new Set(Object.values(past?.companionTricks ?? {}).flat());
+            const options = catalog.list(entry => normalize(entry.subtype) === "melhor amigo" && entry.category === "classe"
+                && !known.has(entry.uuid) && companionTrickFits(entry, type, level)).map(entry => asCard(entry));
+            const count = level === 1 ? 2 : 1;
+            let selected = current.companionTricks?.[level] ?? [];
+            return step({ title: `${args.title} · Truques do Melhor Amigo`, back, close: args.close,
+                content: cardPicker("companionTrick", "Truques", options, { selected, limit: count }), setup: wireCardPickers,
+                save(data) {
+                    selected = data.getAll("companionTrick").map(String);
+                    current.companionTricks = { [level]: selected };
+                    args.onSave?.();
+                },
+                validate() {
+                    if (new Set(selected).size !== count || selected.some(id => !options.some(option => option.value === id))) {
+                        return `Escolha ${count} ${count === 1 ? "truque elegível" : "truques elegíveis"}.`;
+                    }
+                },
+            });
+        } },
+        { show: async back => {
+            const level = args.level();
+            if (normalize(args.className()) !== "machado de pedra" || level !== 9) return "skip";
+            const current = args.choices();
+            const options = stoneWeaponOptions(catalog);
+            return select(back, "stoneWeapon", "Arma de Machado de Pedra", options.map(entry => asCard(entry)),
+                current.stoneWeapon ?? "", id => {
+                    current.stoneWeapon = id;
+                    current.stoneWeaponName = catalog.entries.get(id)?.name;
+                });
+        } },
+        { show: async back => {
+            const level = args.level();
+            if (normalize(args.className()) !== "usurpador" || level < 4) return "skip";
+            const current = args.choices();
+            const known = Object.values(args.recorded?.()?.capturedPowers ?? {}).map(pick => pick.deity);
+            const options = [...catalog.deities].filter(([key, deity]) => !deity.minor && !known.includes(key)
+                && capturedOptions(catalog, key, args.qualifiesCaptured).length > 0)
+                .map(([value, deity]) => ({ value, label: deity.name, source: deity.source }));
+            return select(back, "capturedDeity", "Divindade de Poder Capturado", options, current.capturedPowers?.[level]?.deity ?? "", deity => {
+                if (current.capturedPowers?.[level]?.deity !== deity) current.capturedPowers = { [level]: { deity } };
+            });
+        } },
+        { show: async back => {
+            const level = args.level();
+            const current = args.choices().capturedPowers?.[level];
+            if (normalize(args.className()) !== "usurpador" || level < 4 || !current?.deity) return "skip";
+            return select(back, "capturedPower", "Poder Capturado", capturedOptions(catalog, current.deity, args.qualifiesCaptured)
+                .map(entry => asCard(entry)), current.power ?? "", power => { current.power = power; });
         } },
         { show: async back => {
             const choice = args.choices();
@@ -230,4 +294,32 @@ export function classDecisionSteps(args: {
             });
         } },
     ];
+}
+
+export function stoneWeaponOptions(catalog: CharacterCatalog): CatalogEntry[] {
+    const known = STONE_WEAPONS.map(normalize);
+    return [...new Map(catalog.list(entry => entry.type === "arma" && ["simples", "marcial"].includes(entry.system.proficiencia)
+        && !known.includes(normalize(entry.name)) && !Object.values(entry.system.upgrades ?? {}).some(Boolean)
+        && !/\.equipamentos-magicos\.Item\./.test(entry.compendiumSource ?? entry.uuid))
+        .map(entry => [normalize(entry.name), entry])).values()];
+}
+
+function companionTrickFits(entry: CatalogEntry, type: string, level: number): boolean {
+    const rule = normalize((entry.system.description?.value ?? "").replace(/<[^>]*>/g, " ")).match(/pre-requisitos?\s*:\s*([^.!?]+)/)?.[1];
+    if (!rule) return true;
+    const types = ["animal", "monstro", "espirito", "construto", "morto-vivo"].filter(kind => rule.includes(kind));
+    const minimum = Number(rule.match(/(\d+)\s*[º°o]?\s*nivel/)?.[1] ?? 1);
+    return level >= minimum && (!types.length || types.includes(type));
+}
+
+function capturedOptions(catalog: CharacterCatalog, key: string, qualifies = (_entry: CatalogEntry) => true): CatalogEntry[] {
+    const deity = catalog.deities.get(key);
+    if (!deity || deity.minor) return [];
+    const options = deity.powers.flatMap(id => {
+        const entry = catalog.entries.get(id);
+        if (!entry || !qualifies(entry)) return [];
+        const rule = normalize((entry.system.description?.value ?? "").replace(/<[^>]*>/g, " ")).match(/pre-requisitos?\s*:\s*([^.!?]+)/)?.[1] ?? "";
+        return /(?:nivel de |ser |classe |apenas )(?:clerigo|druida|paladino|frade|arcanista|bardo)/.test(rule) ? [] : [entry];
+    });
+    return [...new Map(options.map(entry => [normalize(entry.name), entry])).values()];
 }

@@ -43,6 +43,7 @@ import { requestAmnesiacAssignment, validAmnesiacSelection } from "./amnesiac";
 import { draconicHeritageEffect, isEscamasElementais, isHerancaDraconica, syncDraconico } from "@/heranca-draconica";
 import { bindPowerOption, choosePowerOption, powerOptionKind, powerOptionTargets, type PowerOptionContext } from "./power-option";
 import { acquisitionKind, acquisitionSteps, catalogSpell, configureAcquisition, type AcquisitionContext, type AcquisitionSelections } from "./acquisition-choices";
+import { appendMinorSpells } from "@/divindades/minor-grants";
 
 export const CREATION_SETTING = "characterCreation";
 export interface CreationSettings { maxBase: number; variedAges: boolean; complications: boolean; attributeMethod: AttributeMethod; startingMoneyMultiplier: number }
@@ -570,7 +571,7 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
         { show: back => golemWonderStep(catalog, draft.golem, matching(skills, [...guaranteedTrained(), ...draft.originTrained]), back) },
         { show: back => chooseDevotionPowers(catalog, draft.deity, [klass().name], [], draft.granted,
             "Criar personagem", granted => { draft.granted = granted; }, back) },
-        { show: back => chooseDevotionEnergy(draft.deity, "Criar personagem", draft.devotionEnergy,
+        { show: back => chooseDevotionEnergy(catalog, draft.deity, [klass().name], "Criar personagem", draft.devotionEnergy,
             energy => { draft.devotionEnergy = energy; }, back) },
         almaLivreStep(() => draft.granted, specialOriginPowers),
         ...(["training", "proficiency", "focus"] as const).map(kind => ({ show: async (back: boolean) => {
@@ -918,6 +919,9 @@ async function planCreation(catalog: CharacterCatalog, draft: Draft, settings: C
     const classPlan = initialClassSkills(initial);
     const trained = new Set([...classPlan.fixed, ...classDecisionTraining(catalog, draft.initialDecisions), ...draft.classSkills, ...draft.alternatives, ...draft.extraSkills,
         ...draft.versatile, ...(draft.golem.skills ?? []), ...ancestryBenefitSkill(draft.ancestry), ...draft.originTrained]);
+    const hasSunnary = (powers: string[]) => powers.some(id => normalize(catalog.entries.get(id)?.name ?? "") === "alimento da alma");
+    const originTrain = trained.has("cozi");
+    if (hasSunnary(draft.granted)) trained.add("cozi");
     if (draft.trade && trained.delete("ofic")) trained.add(draft.trade);
     if (draft.originPowers.some(id => isDesertor(catalog.entries.get(id)!))) trained.add("guer");
     draft.boundPowerOptions = [...ids].flatMap(id => {
@@ -946,17 +950,20 @@ async function planCreation(catalog: CharacterCatalog, draft: Draft, settings: C
     const knownPowers = () => new Set([...ids, ...draft.spellPowers.map(pick => pick.powerId), ...draft.boundPowerOptions.map(pick => pick.id)]
         .map(id => normalize(catalog.entries.get(id)?.name ?? "")));
     const acquiredSpells = () => draft.acquisitions.flatMap(({ id, targets }) => {
-        const kind = acquisitionKind(catalog.entries.get(id)?.name ?? "");
-        const spell = (kind === "spark" || kind === "totem") && catalog.entries.get(targets?.[0] ?? "");
-        return spell ? [{ ...spell, uuid: acquisitionSpellKey(id) }] : [];
+        const kind = acquisitionKind(catalog.entries.get(id)?.name ?? "", catalog.entries.get(id)?.subtype);
+        if (kind !== "spark" && kind !== "totem" && kind !== "tattoo" && kind !== "song") return [];
+        return (targets ?? []).flatMap((target, index) => {
+            const spell = catalog.entries.get(target);
+            return spell ? [{ ...spell, uuid: acquisitionSpellKey(id, index) }] : [];
+        });
     });
     const spellEntries = () => [...catalog.list(entry => entry.type === "magia" && ids.has(entry.uuid)), ...acquiredSpells()];
-    const knownSpellOptions = () => spellCards(catalog.list(entry => entry.type === "magia" && ids.has(entry.uuid)));
+    const knownSpellOptions = () => spellCards(spellEntries());
     const acquisitionContext = (): AcquisitionContext => {
         const context = additionalContext();
         const powers = [...knownPowers()];
         const profile = classProficiencies(initial.name);
-        const distorted = new Set(draft.acquisitions.filter(({ id }) => acquisitionKind(catalog.entries.get(id)?.name ?? "") === "distortion")
+        const distorted = new Set(draft.acquisitions.filter(({ id }) => acquisitionKind(catalog.entries.get(id)?.name ?? "", catalog.entries.get(id)?.subtype) === "distortion")
             .flatMap(({ targets }) => targets ?? []));
         return { trained: context.trained, proficiencies: context.proficiencies ?? [], intelligence: attrs.int,
             namedWeapons: [...profile.namedWeapons, ...abilityProficiencies(powers).namedWeapons].join("; "), powers,
@@ -964,17 +971,17 @@ async function planCreation(catalog: CharacterCatalog, draft: Draft, settings: C
                 const spell = catalogSpell(entry);
                 return distorted.has(spell.id) ? { ...spell, school: "nec" } : spell;
             }),
-            focusedWeapons: draft.acquisitions.filter(({ id }) => acquisitionKind(catalog.entries.get(id)?.name ?? "") === "weapon")
+            focusedWeapons: draft.acquisitions.filter(({ id }) => acquisitionKind(catalog.entries.get(id)?.name ?? "", catalog.entries.get(id)?.subtype) === "weapon")
                 .flatMap(({ targets }) => (targets ?? []).map(id => ({ id, name: normalize(catalog.entries.get(id)?.name ?? "") }))),
         };
     };
     draft.acquisitions = [];
     const startingContext = acquisitionContext();
-    for (const id of ids) if (acquisitionKind(catalog.entries.get(id)?.name ?? "")) {
+    for (const id of ids) if (acquisitionKind(catalog.entries.get(id)?.name ?? "", catalog.entries.get(id)?.subtype)) {
         draft.acquisitions.push({ id, targets: draft.startingAcquisitions[id], context: startingContext, devotion: draft.granted.includes(id) });
     }
     const configureExtraPower = async (entry: CatalogEntry) => {
-        if (!acquisitionKind(entry.name)) return true;
+        if (!acquisitionKind(entry.name, entry.subtype)) return true;
         const context = acquisitionContext();
         const selection: AcquisitionSelections = {};
         if (!await walk(acquisitionSteps(catalog, "Criar personagem", () => [entry.uuid], () => context, () => selection, () => {}))) return false;
@@ -1056,6 +1063,8 @@ async function planCreation(catalog: CharacterCatalog, draft: Draft, settings: C
             draft.deity = choice.devotion.key;
             draft.devotionEnergy = choice.devotion.energy;
             draft.granted = choice.devotion.granted;
+            if (hasSunnary(draft.granted)) trained.add("cozi");
+            else if (!originTrain) trained.delete("cozi");
             for (const id of draft.granted) ids.add(id);
         }
         almaLivre = choice.almaLivre ?? almaLivre;
@@ -1082,7 +1091,7 @@ async function planCreation(catalog: CharacterCatalog, draft: Draft, settings: C
         if (Object.keys(decisions).length) {
             const past = classDecisions[normalize(className)] ?? EMPTY_CLASS_DECISIONS();
             classDecisions[normalize(className)] = { ...past, ...decisions, milestones: { ...past.milestones, ...decisions.milestones },
-                terrains: { ...past.terrains, ...decisions.terrains } };
+                terrains: { ...past.terrains, ...decisions.terrains }, companionTricks: { ...past.companionTricks, ...decisions.companionTricks }, capturedPowers: { ...past.capturedPowers, ...decisions.capturedPowers } };
         }
         if ((choice.schools?.length ?? 0) >= 3) spellSchools[normalize(className)] = choice.schools!;
         const attribute = ATTRIBUTE_KEYS.find(key => key === choice.attribute);
@@ -1107,7 +1116,8 @@ async function planCreation(catalog: CharacterCatalog, draft: Draft, settings: C
         knownSpellOptions: knownSpellOptions(), spellPowerTargets: draft.spellPowers,
         powerOptionContext: additionalContext(),
         acquisitionContext: acquisitionContext(),
-        requiredSpells: level === 1 ? draft.spellPowers.filter(pick => pick.kind === "focus" && !ids.has(pick.spellId)).map(pick => pick.spellId) : undefined,
+        requiredSpells: level === 1 ? draft.spellPowers.filter(pick => pick.kind === "focus" && !ids.has(pick.spellId)
+            && !acquiredSpells().some(entry => entry.uuid === pick.spellId)).map(pick => pick.spellId) : undefined,
         necromancy: { total: necromancy.length, necromancy: acquisitionContext().spells.filter(spell => spell.school === "nec" && spellClasses.get(spell.id) === "necromante").length },
         ...(preselected ? {} : { devotion: { key: draft.deity, granted: draft.granted, energy: draft.devotionEnergy, race: race.name,
             classes: [...classCounts.keys()].map(id => catalog.entries.get(id)!.name) } }),
@@ -1343,17 +1353,6 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
         } };
         return item;
     }));
-    for (const pick of draft.spellPowers) {
-        const power = await catalog.item(pick.powerId);
-        const target = sourceIds.get(pick.spellId);
-        if (!target) throw new Error("A magia vinculada ao poder precisa ser aprendida na criação.");
-        power._id = pick.slot === "cosmopolitan" ? cosmopolitanSpellPowerId : randomID();
-        bindSpellPower(power, target);
-        if (pick.slot === "complication" && complicationId) {
-            power.flags![MODULE_ID][COMPLICATION_POWER_FLAG] = { complicationId, classId: initialClassId, classSource: draft.initial };
-        }
-        grants.push(power);
-    }
     for (const increase of draft.attributeIncreases) {
         const item = await attributeIncreaseItem(catalog, increase);
         item._id = randomID();
@@ -1376,10 +1375,11 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
         const power = configured.has(pick.id) ? { ...await catalog.item(pick.id), _id: randomID() } : first;
         if (power !== first) grants.push(power);
         configured.add(pick.id);
+        let spellIndex = 0;
         await configureAcquisition({ catalog, power, selections: pick.targets, context: pick.context, grants,
             nextId() {
                 const id = randomID();
-                sourceIds.set(acquisitionSpellKey(pick.id), id);
+                sourceIds.set(acquisitionSpellKey(pick.id, spellIndex++), id);
                 return id;
             },
             findSpell(id) {
@@ -1387,6 +1387,18 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
                 return target?._id ? { id: target._id, school: target.system.escola, pending: target } : undefined;
             } });
     }
+    for (const pick of draft.spellPowers) {
+        const power = await catalog.item(pick.powerId);
+        const target = sourceIds.get(pick.spellId);
+        if (!target) throw new Error("A magia vinculada ao poder precisa ser aprendida na criação.");
+        power._id = pick.slot === "cosmopolitan" ? cosmopolitanSpellPowerId : randomID();
+        bindSpellPower(power, target);
+        if (pick.slot === "complication" && complicationId) {
+            power.flags![MODULE_ID][COMPLICATION_POWER_FLAG] = { complicationId, classId: initialClassId, classSource: draft.initial };
+        }
+        grants.push(power);
+    }
+    for (const power of grants.filter(item => item.type === "poder")) await appendMinorSpells(catalog, power, grants, randomID);
     grants.push(...await racialSpells(catalog, race, draft.raceSelection, grants));
     await appendGolemSpell(catalog, draft.golem, grants);
     const deityItem = await devotionItemSource(catalog, draft.deity, draft.devotionEnergy);
@@ -1431,8 +1443,8 @@ async function prepareCharacter(catalog: CharacterCatalog, draft: Draft, plans: 
     return { actorSource, grants, deityItem };
 }
 
-function acquisitionSpellKey(powerId: string): string {
-    return `builder:power-spell:${powerId}`;
+function acquisitionSpellKey(powerId: string, index: number): string {
+    return `builder:power-spell:${powerId}:${index}`;
 }
 
 function skillTraining(trained: Set<string>): Record<string, unknown> {

@@ -1,6 +1,7 @@
 import { MODULE_ID } from "@/constants";
 import { normalize } from "@/character-builder/rules";
 import { isDivineClass, minorDeity, minorDevotionMana } from "./minor-catalog";
+import { friendshipLoss } from "./minor-actions";
 
 interface DevotionItem {
     type?: string;
@@ -61,7 +62,8 @@ export function setupMinorDevotion(): void {
             const bonus = pm?.bonus;
             const actor = this.parent;
             const extra = minorDevotionMana(worshipedMinorDeity(actor), actor.nivel ?? 0,
-                actor.items?.contents.some(item => item.type === "classe" && isDivineClass(item.name ?? "")) ?? false);
+                actor.items?.contents.some(item => item.type === "classe" && isDivineClass(item.name ?? "")) ?? false)
+                - friendshipLoss(actor as FoundryActor);
             const prior = bonus?.total;
             const attributes = pm?.atributos;
             const oldCharisma = attributes?.car;

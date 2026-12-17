@@ -98,6 +98,7 @@ export function setupQareenResistance(): void {
         const item = doc as Power;
         if (userId !== game.user?.id || !item.actor || !qareenPower(item)) return;
         const element = selectedElement(item);
+        if (element && (options as { t20CharacterBuilder?: boolean } | undefined)?.t20CharacterBuilder) return;
         if (element) void storeResistance(item, element).catch(error => warn(item.name, error));
         else if (!(options as { t20CharacterBuilder?: boolean } | undefined)?.t20CharacterBuilder) {
             void chooseResistance(item).catch(error => warn(item.name, error));

@@ -1,4 +1,5 @@
 import { MODULE_ID } from "@/constants";
+import { carriesStickyCurse, exposeStickyCurse } from "@/divindades/minor-actions";
 import { fragileBonesDamage } from "@/alchemy/rules";
 import { computeSkillTotal, computeSkillBreakdown } from "@/hidden-test/skills";
 import { getAuraAntimagiaContextForActor } from "@/area-spells/aura-sagrada";
@@ -1616,6 +1617,11 @@ function openUnifiedSpellModal(preReq: SpellResistPreRollRequest): void {
                             : finalAmt > 0
                                 ? (rdVal > 0 ? `\u2713 ${amt} \u2212 RD ${rdVal} = ${finalAmt} de dano aplicado` : `\u2713 ${finalAmt} de dano aplicado`)
                                 : (amt > 0 && rdVal > 0 ? `\u2713 RD ${rdVal} absorveu todo o dano (${amt})` : "\u2713 N\u00e3o aplicado");
+                        const failed = lastResistD20 === 1 || lastResistD20 > 0 && lastResistD20 !== 20 && lastResistTotal < preReq.cd;
+                        if (preReq.stickyCurse && failed && targetActor) {
+                            const loss = await exposeStickyCurse(targetActor);
+                            if (loss) label += ` · Maldição Pegajosa: ${loss} PV perdidos`;
+                        }
                     }
                     root.querySelectorAll(".smf-dmg-btn, .smf-heal-btn").forEach((b) => b.classList.add("smf-spent"));
                     const fb = root.querySelector<HTMLElement>("#smf-dmg-feedback");
@@ -1963,6 +1969,7 @@ async function processSpellMessage(message: ChatMessage): Promise<void> {
             maxHealValue:    effectiveMaxHeal,
             removeFadiga,
             truqueAtivo,
+            stickyCurse: Boolean(spellItemId && carriesStickyCurse(casterActor?.items?.get(spellItemId))),
             conditions:      [],
             customEffectNames: [],
             npcPower,

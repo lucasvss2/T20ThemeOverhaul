@@ -22,6 +22,7 @@ import { T20_SKILLS } from "@/hidden-test/skills";
 import { isComplicationPowerSuspended } from "./complications";
 import { acquisitionKind, configureAcquisition, type AcquisitionContext, type SchoolChange } from "./acquisition-choices";
 import { POWER_SPELL_SOURCE, WEAPON_FOCUS } from "./acquisition-effects";
+import { appendMinorSpells, minorTraining, relearnableGrantedSpells } from "@/divindades/minor-grants";
 
 function ownedAcquisitions(actor: CharacterActor): AcquisitionContext {
     const items = actor.items?.contents ?? [];
@@ -35,7 +36,7 @@ function ownedAcquisitions(actor: CharacterActor): AcquisitionContext {
     const preview = persistent.length !== source.effects.length
         ? previewCharacter({ actorSource: { ...source, effects: persistent }, grants: [] }, {}) : actor;
     return {
-        intelligence: Number((preview ?? actor).system?.atributos?.int?.value ?? 0),
+        intelligence: Number((preview ?? actor).system?.atributos?.int?.value ?? 0), actorId: actor.id,
         trained: new Set(Object.entries(actor.system?.pericias ?? {}).filter(([, skill]) => skill.treinado).map(([key]) => key)),
         skillLabels: Object.fromEntries(Object.entries(actor.system?.pericias ?? {}).map(([key, skill]) => [key, skill.label ?? key])),
         proficiencies: [traits?.profArmas?.value ?? [], traits?.profArmaduras?.value ?? []].flat(),
@@ -245,7 +246,7 @@ async function planAdvance(actor: CharacterActor, request: Request, catalog: Cha
     const sources = [...ids, ...addingDevotionPowers];
     for (const id of new Set(sources)) {
         const entry = catalog.entries.get(id);
-        if (!entry || !acquisitionKind(entry.name)) continue;
+        if (!entry || !acquisitionKind(entry.name, entry.subtype)) continue;
         const power = added.find(item => item.flags?.[MODULE_ID]?.characterSource === id) ?? added[ids.indexOf(id)];
         if (!power) throw new Error(`Não foi possível preparar ${entry.name}.`);
         const change = await configureAcquisition({ catalog, power, context, grants: added, selections: choice.acquisitions?.[id],
@@ -258,6 +259,9 @@ async function planAdvance(actor: CharacterActor, request: Request, catalog: Cha
             } });
         if (change) schoolChanges.push(change);
     }
+    for (const power of added.filter(item => item.type === "poder")) {
+        await appendMinorSpells(catalog, power, added, () => itemId(request.id, ids.length + added.length + 5));
+    }
     return { current, className, classLevel, existing, priorDevotion, devotion, changedDevotion, previousDevotionItems, patron, added, increases, schoolChanges };
 }
 
@@ -268,6 +272,13 @@ function advanceBaseAttributes(actor: CharacterActor, choice: LevelChoice): Reco
 
 function advanceAttributes(bases: Record<string, number>): Record<string, number> {
     return Object.fromEntries(Object.entries(bases).map(([key, base]) => [key, base + 1]));
+}
+
+function advanceProficiencies(actor: CharacterActor, catalog: CharacterCatalog, choice: LevelChoice, added: ItemSource[]) {
+    const grants = abilityProficiencies(added.filter(item => item.type === "poder").map(item => item.name));
+    const stoneWeapon = catalog.entries.get(choice.stoneWeapon ?? "")?.name;
+    if (stoneWeapon) grants.namedWeapons.push(stoneWeapon);
+    return proficiencyUpdates(actor.system?.tracos as ProficiencyTraits | undefined, grants);
 }
 
 function knightAbilitiesToRemove(actor: CharacterActor, added: ItemSource[]) {
@@ -290,12 +301,11 @@ async function reviewAdvance(actor: CharacterActor, request: Request, catalog: C
     actorSource.effects = actorSource.effects.filter(effect => !removedIds.has(String(effect.origin ?? "").split(".Item.").at(-1) ?? ""));
     const currentClass = actorSource.items.find(item => item._id === existing?.id);
     if (currentClass) currentClass.system.niveis = classLevel;
-    const training = classDecisionTraining(catalog, choice);
+    const training = [...classDecisionTraining(catalog, choice), ...minorTraining(added)];
     const predicted = previewCharacter({ actorSource, grants: added }, {
         ...advanceAttributes(advanceBaseAttributes(actor, choice)),
         ...Object.fromEntries(training.map(key => [`system.pericias.${key}.treinado`, true])),
-        ...proficiencyUpdates(actor.system?.tracos as ProficiencyTraits | undefined,
-            abilityProficiencies(added.filter(item => item.type === "poder").map(item => item.name))),
+        ...advanceProficiencies(actor, catalog, choice, added),
         ...(changedDevotion || patron ? { "system.detalhes.divindade": devotionLabel(catalog, devotion.key) } : {}),
     });
     const previous = actor.system?.attributes;
@@ -394,13 +404,12 @@ async function applyAdvance(actor: CharacterActor, request: Request, catalog: Ch
         const schools = validSchools(choice.schools);
         const key = normalize(className);
         const decisions = decisionData(choice);
-        const training = classDecisionTraining(catalog, choice);
+        const training = [...classDecisionTraining(catalog, choice), ...minorTraining(added)];
         await actor.update({
             "system.attributes.pv.value": resourceAfterAdvance(pv.current, pv.max, Number(actor.system?.attributes?.pv?.max ?? pv.max)),
             "system.attributes.pm.value": resourceAfterAdvance(pm.current, pm.max, Number(actor.system?.attributes?.pm?.max ?? pm.max)),
             [`flags.${MODULE_ID}.lastCharacterAdvance`]: request.id,
-            ...proficiencyUpdates(actor.system?.tracos as ProficiencyTraits | undefined,
-                abilityProficiencies(added.filter(item => item.type === "poder").map(item => item.name))),
+            ...advanceProficiencies(actor, catalog, choice, added),
             ...(changedDevotion || patron ? { "system.detalhes.divindade": devotionLabel(catalog, devotion.key) } : {}),
             ...(devotion.energy !== priorDevotion.energy ? devotion.energy ? { [`flags.${MODULE_ID}.${DEVOTION_ENERGY}`]: devotion.energy }
                 : { [`flags.${MODULE_ID}.-=${DEVOTION_ENERGY}`]: null } : {}),
@@ -505,6 +514,7 @@ async function openProgression(actor: CharacterActor, request: Request, announce
             koboldTalentTiers: koboldTiers(actor),
             attributeIncreases: actorAttributeIncreases(actor, request.level).history,
             knownSpellOptions: ownedSpellOptions(actor),
+            relearnableSpells: relearnableGrantedSpells(actor.items?.contents ?? []),
             spellPowerTargets: ownedSpellPowerTargets(actor),
             acquisitionContext: ownedAcquisitions(actor),
             powerOptionContext: {

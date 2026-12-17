@@ -1,6 +1,7 @@
 import { MODULE_ID } from "@/constants";
 import { warn } from "@/utils/logging";
 import { minorDeities, minorDeity, type MinorDeity } from "@/divindades/minor-catalog";
+import { normalizeMinorPower } from "@/divindades/minor-grants";
 import { normalize } from "./rules";
 import { uniqueRaceOptions } from "./race-options";
 import { bookPrice } from "./equipment-prices";
@@ -171,6 +172,7 @@ export class CharacterCatalog {
         source.folder = null;
         source._stats = { ...source._stats, compendiumSource: uuid };
         source.flags = { ...source.flags, [MODULE_ID]: { ...source.flags?.[MODULE_ID], characterSource: uuid } };
+        normalizeMinorPower(source);
         return source;
     }
 
@@ -241,6 +243,7 @@ export class CharacterCatalog {
             const power = this.entries.get(minor.powerUuid) ?? granted.find(power => minorDeity(power.subtype) === minor);
             const found = this.deities.get(key);
             if (!power) continue;
+            if (minor.name === "O Deus do Medo" && normalize(power.name) === "medo verdadeiro") power.name = "Domínio do Medo";
             this.deities.set(key, { name: minor.name, source: minor.source, record: found?.record, minor, powers: [power.uuid] });
         }
     }

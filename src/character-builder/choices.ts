@@ -13,6 +13,7 @@ import { chooseMasterSchool, chooseSpecialistSchool, isSchoolMaster, isSchoolSpe
 import { spellDisplayName } from "./spell-catalog";
 import { chooseSpellPowerTarget, eligibleSpellPowerTargets, spellPowerKind, type SpellPowerTarget } from "@/spell-powers";
 import { isDivineClass } from "@/divindades/minor-catalog";
+import { isFearEffect } from "@/divindades/minor-grants";
 import { availableDevotions, chooseDevotion, chooseDevotionEnergy, chooseDevotionPowers, devotionPowerAccess, validateDevotion, type DevotionChoice, type DevotionContext } from "./devotion";
 import { choosePowerOption, powerOptionKind, powerOptionTargets, type PowerOptionContext } from "./power-option";
 import { acquisitionKind, acquisitionOptions, acquisitionSteps, catalogSpell, type AcquisitionContext, type AcquisitionSelections } from "./acquisition-choices";
@@ -149,6 +150,21 @@ function powerNames(name: string): string[] {
     return [key, key.replace(/\s+\([^()]+\)$/, ""), key.split(":").at(-1)!.trim()];
 }
 
+function capturedPrerequisite(entry: CatalogEntry, level: number, attrs: Record<string, number>, trained: ReadonlySet<string>,
+    known: ReadonlySet<string>, canCast: boolean): boolean {
+    return normalize(powerMinimums(entry)).split(/\s*[,;]\s*(?![^()]*\))/).every(requirement => {
+        if (!requirement || /\bdevot[oa]\b/.test(requirement)) return true;
+        if (/\b(?:lancar|conjurar) magias\b/.test(requirement)) return canCast;
+        const attribute = requirement.match(/^(for|des|con|int|sab|car)\s+(\d+)\b/);
+        if (attribute) return (attrs[attribute[1]] ?? 0) >= Number(attribute[2]);
+        const minimum = requirement.match(/^(\d+)\s*[º°o]?\s+nivel\b/);
+        if (minimum) return Number(minimum[1]) <= level;
+        const skills = requirement.match(/^treinad[oa]\s+em\s+(.+)$/);
+        if (skills) return skillNames.some(skill => skills[1].includes(skill.label) && trained.has(skill.key));
+        return known.has(requirement);
+    });
+}
+
 interface PowerOption {
     entry: CatalogEntry;
     restriction?: string;
@@ -158,9 +174,13 @@ export function powerOptions(catalog: CharacterCatalog, className: string, class
     const own = powerCandidates(catalog, className, available);
     const donor = access.almaLivre && !access.almaLivre.used && known.has(ALMA_LIVRE) ? access.almaLivre.donor : "";
     const borrowed = donor ? powerCandidates(catalog, donor, entry => entry.category === "classe" && available(entry)) : [];
-    const candidates = new Map([...borrowed, ...own].map(entry => [entry.uuid, entry]));
+    const fear = normalize(access.deity ?? "") === "o deus do medo" || known.has("dominio do medo") || known.has("medo verdadeiro");
+    const fearPowers = fear && className ? catalog.list(entry => entry.type === "poder" && entry.category === "classe"
+        && isFearEffect(entry.system.description?.value) && !isWynllaPower(entry)) : [];
+    const candidates = new Map([...borrowed, ...own, ...fearPowers].map(entry => [entry.uuid, entry]));
     const ownIds = new Set(own.map(entry => entry.uuid));
     const borrowedIds = new Set(borrowed.map(entry => entry.uuid));
+    const fearIds = new Set(fearPowers.map(entry => entry.uuid));
     const names = new Set([...catalog.entries.values()].filter(item => item.type === "poder").flatMap(item => powerNames(item.name)));
     const learnedNames = new Set([...known].flatMap(powerNames));
     return [...candidates.values()].flatMap((entry): PowerOption[] => {
@@ -169,6 +189,7 @@ export function powerOptions(catalog: CharacterCatalog, className: string, class
         if (known.has(key) && key !== "foco em arma" && !isAttributeIncrease(entry) && !/pode escolher este poder (outras|mais|várias) vezes|quantas vezes quiser|uma vez por patamar/i.test(description)) return [];
         const minimums = powerMinimums(entry);
         const requirements = normalize(minimums);
+        const fearException = fear && isFearEffect(description);
         const qualifies = (owner: string, effectiveLevel: number) => requirements.split(/\s*[,;]\s*(?![^()]*\))/).every(requirement => {
             const alternatives = requirement.includes(" ou ");
             const attributes = [...requirement.matchAll(/\b(for|des|con|int|sab|car)\s+(\d+)\b/g)];
@@ -177,13 +198,13 @@ export function powerOptions(catalog: CharacterCatalog, className: string, class
             const level = requirement.match(/(\d+)\s*(?:º|o|°)?\s+nivel(?:\s+de\s+([^.;]+))?/);
             const target = level?.[2]?.trim();
             const minimum = target ? ([normalize(owner), classPowerGroup(owner), normalize(entry.subtype)].includes(target) ? effectiveLevel : 0) : characterLevel;
-            if (level && Number(level[1]) > minimum) return false;
+            if (level && !(fearException && target) && Number(level[1]) > minimum) return false;
             const skillText = requirement.match(/treinad[oa]\s+em\s+(.+)/)?.[1];
             const skills = skillText ? skillNames.filter(skill => new RegExp(`\\b${skill.label}\\b`).test(skillText)) : [];
             if (skills.length && !(alternatives ? skills.some(skill => trained.has(skill.key)) : skills.every(skill => trained.has(skill.key)))) return false;
             if (names.has(requirement) && !learnedNames.has(requirement)) return false;
             if (access.shieldProficiency === false && /\bproficiencia com escudos\b/.test(requirement)) return false;
-            if (access.deity !== undefined && /\bdevoto de uma divindade\b/.test(requirement)
+            if (!fearException && access.deity !== undefined && /\bdevoto de uma divindade\b/.test(requirement)
                 && (!access.deity || /exceto vida e paz/.test(requirement) && ["lena", "marah"].includes(normalize(access.deity)))) return false;
             return access.canCast !== false || !/\b(?:lancar|conjurar) magias\b/.test(requirement);
         });
@@ -194,7 +215,7 @@ export function powerOptions(catalog: CharacterCatalog, className: string, class
                 : key === CAVALEIRO_BANDIDO && !ABANDONED_KNIGHT_ABILITIES.every(name => learnedNames.has(name)) ? "Requer Código de Honra e Duelo."
                     : isSchoolSpecialist(entry) && !schoolSpecialistPrerequisite(known) ? "Requer o caminho do Bruxo ou do Mago."
                         : isSchoolMaster(entry) && !access.specialistSchools?.length ? "Requer uma escola escolhida em Especialista em Escola." : undefined;
-        const eligible = ownIds.has(entry.uuid) && qualifies(className, classLevel)
+        const eligible = (ownIds.has(entry.uuid) || fearIds.has(entry.uuid)) && qualifies(className, classLevel)
             || borrowedIds.has(entry.uuid) && qualifies(donor, almaLivreLevel(characterLevel));
         return [{ entry, restriction: special ?? (eligible ? undefined : `Pré-requisitos: ${minimums}.`) }];
     }).sort((a, b) => a.entry.name.localeCompare(b.entry.name, "pt-BR"));
@@ -308,6 +329,7 @@ export async function chooseLevel(args: {
     koboldTalentTiers?: readonly number[];
     attributeIncreases?: readonly AttributeIncrease[];
     knownSpellOptions?: readonly CardOption[];
+    relearnableSpells?: ReadonlySet<string>;
     spellPowerTargets?: readonly SpellPowerTarget[];
     powerOptionContext?: Omit<PowerOptionContext, "trained">;
     acquisitionContext?: Omit<AcquisitionContext, "trained" | "proficiencies">;
@@ -383,7 +405,8 @@ export async function chooseLevel(args: {
         return { ...allowance, circle, schools: allowance.fixedSchools ?? (allowance.schools ? schools : undefined) };
     };
     const spellList = (accept: (entry: CatalogEntry) => boolean, exclude: string[] = []) => {
-        const blocked = new Set([...known, ...exclude.map(id => normalize(catalog.entries.get(id)?.name ?? ""))]);
+        const blocked = new Set([...known].filter(name => !args.relearnableSpells?.has(name))
+            .concat(exclude.map(id => normalize(catalog.entries.get(id)?.name ?? ""))));
         const options = new Map<string, CatalogEntry>();
         for (const entry of catalog.list(item => item.type === "magia" && accept(item))) {
             const name = normalize(entry.name);
@@ -465,8 +488,10 @@ export async function chooseLevel(args: {
         const blessedCircle = known.has("heranca superior") || powerName() === "heranca superior" || known.has("linhagem abencoada superior") ? 5
             : known.has("heranca aprimorada") || powerName() === "heranca aprimorada" || known.has("linhagem abencoada aprimorada") ? 3 : 1;
         const armadilheiro = known.has("dom de armadilheiro") || normalize(catalog.entries.get(choice.bonusPower ?? "")?.name ?? "") === "dom de armadilheiro";
-        const trapSpell = armadilheiro && casting.type === "div" && normalize(entry.name) === "conjurar armadilha" ? { ...entry, category: "div" } : entry;
-        return spellFitsClass(trapSpell, casting.type, casting.circle, pathName(), lineage(), casting.schools, blessedCircle);
+        const fear = normalize(powerAccess().deity ?? "") === "o deus do medo" || known.has("dominio do medo") || known.has("medo verdadeiro");
+        const inheritsDivine = casting.type === "div" && (armadilheiro && normalize(entry.name) === "conjurar armadilha"
+            || fear && isFearEffect(entry.system.description?.value));
+        return spellFitsClass(inheritsDivine ? { ...entry, category: "div" } : entry, casting.type, casting.circle, pathName(), lineage(), casting.schools, blessedCircle);
     };
     const necromancyError = (ids: string[], finalCount = ids.length) => {
         if (pathName() !== "necromante") return;
@@ -483,10 +508,10 @@ export async function chooseLevel(args: {
             save(data) {
                 const id = value(data, "class");
                 if (id !== choice.classId) Object.assign(choice, EMPTY_CLASS_DECISIONS(), { classId: id, power: "", spells: [], attribute: "", schools: [], lineage: undefined,
-                    dragonElement: undefined, patron: undefined, affinity: undefined, secondaryAffinity: undefined, terrains: undefined, milestones: undefined, bonusPower: undefined, bonusSpell: undefined,
+                    dragonElement: undefined, patron: undefined, affinity: undefined, secondaryAffinity: undefined, terrains: undefined, milestones: undefined, companionTricks: undefined, capturedPowers: undefined, stoneWeapon: undefined, stoneWeaponName: undefined, bonusPower: undefined, bonusSpell: undefined,
                     automaticSpells: undefined, powerSpells: undefined, castingPath: undefined, additionalAbilities: undefined, bonusAttributes: undefined,
                     grantedClassPowers: undefined, grantedDeityPower: undefined, almaLivreDonor: undefined, almaLivre: undefined, koboldTalentTier: undefined,
-                    specialistSchool: undefined, masterSchool: undefined, spellPowerTarget: undefined, powerOption: undefined, devotion: undefined });
+                    specialistSchool: undefined, masterSchool: undefined, spellPowerTarget: undefined, powerOption: undefined, acquisitions: undefined, devotion: undefined });
                 choice.chooseOptionalDevotion = data.has("chooseOptionalDevotion");
                 save();
             },
@@ -512,10 +537,11 @@ export async function chooseLevel(args: {
         } },
         { show: async back => {
             if (!devotion || devotion.key === devotionChoice().key && devotion.energy) return "skip";
-            return chooseDevotionEnergy(devotionChoice().key, title, devotionChoice().energy,
+            return chooseDevotionEnergy(catalog, devotionChoice().key, [...devotion.classes, className()], title, devotionChoice().energy,
                 energy => setDevotion({ ...devotionChoice(), energy }), back, close);
         } },
-        ...classDecisionSteps({ catalog, className, level: classLevel, choices: () => choice, title, close, existingSchools, recorded: savedDecisions, onSave: save }),
+        ...classDecisionSteps({ catalog, className, level: classLevel, choices: () => choice, title, close, existingSchools, recorded: savedDecisions, onSave: save,
+            qualifiesCaptured: entry => capturedPrerequisite(entry, level, attrs, args.trained, known, args.powerAccess?.canCast === true) }),
         { show: back => {
             const hp = Math.max(1, Number(classDoc()?.system.pvPorNivel ?? 0) + (attrs.con ?? 0));
             const mana = Number(classDoc()?.system.pmPorNivel ?? 0);
@@ -551,7 +577,7 @@ export async function chooseLevel(args: {
                 if (isAttributeIncrease(entry) && !eligibleIncreases.length) return "Nenhum atributo disponível para aumentar neste patamar.";
                 const option = powerOptionKind(entry.name);
                 if (option && !powerOptionTargets(option, optionContext()).length) return "Nenhuma escolha válida para este poder.";
-                if (acquisitionKind(entry.name) === "weapon" && !acquisitionOptions("weapon", catalog, acquisitionContext()).options.length) return "Nenhuma arma com proficiência disponível para Foco.";
+                if (acquisitionKind(entry.name, entry.subtype) === "weapon" && !acquisitionOptions("weapon", catalog, acquisitionContext()).options.length) return "Nenhuma arma com proficiência disponível para Foco.";
                 const kind = spellPowerKind(entry);
                 if (kind && !eligibleSpellPowerTargets(kind, [...knownSpellOptions, ...learnedOptions(), ...spellOptions], bindings).length) {
                     return kind === "focus" ? "Requer uma magia que ainda possa receber Foco." : "Requer Foco em uma magia conhecida.";
@@ -614,7 +640,7 @@ export async function chooseLevel(args: {
             return step({ title: title + " · Escolhas do nível", close, back,
                 confirm: extraSpell() || extraPower()?.options.some(option => !option.restriction) || powers.some(power =>
                     normalize(power.name).startsWith("conhecimento magico") || normalize(power.name) === ALMA_LIVRE
-                    || args.review || isSchoolSpecialist(power) || isSchoolMaster(power) || spellPowerKind(power) || powerOptionKind(power.name) || acquisitionKind(power.name)
+                    || args.review || isSchoolSpecialist(power) || isSchoolMaster(power) || spellPowerKind(power) || powerOptionKind(power.name) || acquisitionKind(power.name, power.subtype)
                     || classPowerGrant(power.name, className(), classLevel(), level)) ? "Próximo" : "Concluir escolhas",
                 content: content || "<p>As habilidades automáticas serão incluídas na ficha.</p>",
                 setup(root) {

@@ -81,6 +81,7 @@ export interface SpellResistPreRollRequest {
      * maxHealValue já estarão sobrescritos com o roll do d8.
      */
     truqueAtivo?: boolean;
+    stickyCurse?: boolean;
     /** Condições de status a aplicar (extraídas dos effects do chat) */
     conditions: SpellConditionData[];
     /**

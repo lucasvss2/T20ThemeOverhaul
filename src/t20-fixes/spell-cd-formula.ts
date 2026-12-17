@@ -25,6 +25,7 @@ import { getCastingAttrOverride } from "@/tradicao-perdida/index";
 import { schoolSpecialistBonus } from "@/especialista-em-escola";
 import { spellSpecializationBonus } from "@/spell-powers";
 import { feyLineageBonus } from "@/spell-powers/lineages";
+import { minorFearCD, minorCastingAttribute } from "@/divindades/minor-actions";
 
 type ItemDataProtoLike = {
     prepareFinalAttributes?: () => void;
@@ -71,7 +72,7 @@ export function patchT20SpellCDFormula(): void {
 
         const actorSys = actor.system ?? {};
         const powerBonus = schoolSpecialistBonus(actor, item, this.escola) + spellSpecializationBonus(actor, item)
-            + feyLineageBonus(actor, item, this.escola);
+            + feyLineageBonus(actor, item, this.escola) + minorFearCD(actor, item);
         if (actor.type === "npc") {
             const attrs = actorSys["attributes"] as { cd?: number } | undefined;
             resist.cd = Number(attrs?.cd ?? 0) + powerBonus;
@@ -94,6 +95,7 @@ export function patchT20SpellCDFormula(): void {
         // Tradição Perdida Aprimorada: o atributo escolhido no poder vence tudo.
         const override = getCastingAttrOverride(actor as unknown as FoundryActor);
         if (override) castingAttr = override.attr;
+        castingAttr = minorCastingAttribute(actor, item, resist.atributo) ?? castingAttr;
         const atrVal  = Number(atrs?.[castingAttr]?.value ?? 0);
         const bonus   = Number(resist.bonus ?? 0) + powerBonus;
 
