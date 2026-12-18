@@ -307,6 +307,7 @@ button.t20-sheet-level-pending:focus-visible {
     border-radius: .4rem;
     box-shadow: 0 .4rem 1.1rem #000a;
 }
+.t20-character-builder .builder-card-preview[data-card-hover] { pointer-events: none; }
 .t20-character-builder .builder-card-preview header { display: flex; align-items: start; justify-content: space-between; gap: .5rem; }
 .t20-character-builder .builder-card-preview header button { flex: 0 0 auto; }
 .t20-character-builder .builder-card-preview p:empty { display: none; }

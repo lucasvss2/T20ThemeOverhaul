@@ -33,6 +33,7 @@ export function descriptionText(html: string | undefined): string {
     const template = document.createElement("template");
     template.innerHTML = html;
     for (const element of template.content.querySelectorAll("script, style")) element.remove();
+    for (const cell of template.content.querySelectorAll("tr > :is(th, td) + :is(th, td)")) cell.before(" · ");
     for (const element of template.content.querySelectorAll("br, p, div, li, h1, h2, h3, h4, tr")) element.after("\n");
     return template.content.textContent?.replace(/@(?:UUID|Compendium|Item|JournalEntry)\[[^\]]+\](?:\{([^}]+)\})?/g, (_link, label) => label ?? "")
         .split(/\n+/).map(line => line.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n\n") ?? "";
@@ -118,7 +119,7 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
     const type = picker.querySelector<HTMLSelectElement>("[data-card-power-type]");
     const grids = [...picker.querySelectorAll<HTMLElement>(".builder-card-grid")];
     const list = picker.querySelector<HTMLElement>(".builder-benefit-lists") ?? grids[0];
-    const equipmentWindow = picker.parentElement?.matches(".builder-gear-slot") ? picker.closest(".window-content") : null;
+    const dialogContent = picker.closest(".window-content");
     const sections = [...picker.querySelectorAll<HTMLDetailsElement>("[data-benefit-section]")];
     const locked = picker.hasAttribute("data-card-locked");
     const empty = picker.querySelector<HTMLElement>("[data-card-empty]")!;
@@ -139,7 +140,7 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
     type Card = typeof cards[number];
     let displayOrder = cards;
     let active: Card | undefined;
-    let explicit = false;
+    let hoverBounds: DOMRect | undefined;
     let timer = 0;
     let complete = false;
     const listener = new AbortController();
@@ -194,46 +195,50 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
         if (!active) return;
         const card = active;
         active = undefined;
-        explicit = false;
+        hoverBounds = undefined;
         if (preview.matches(":popover-open")) preview.hidePopover();
         card.more.setAttribute("aria-expanded", "false");
         if (restoreFocus) card.more.focus({ preventScroll: true });
     }
 
+    function overPreview(event: MouseEvent): boolean {
+        return Boolean(hoverBounds && event.clientX >= hoverBounds.left && event.clientX < hoverBounds.right
+            && event.clientY >= hoverBounds.top && event.clientY < hoverBounds.bottom);
+    }
+
     function reveal(card: Card, requested: boolean): void {
         if (card.element.hidden || card.more.hidden || (!requested && !card.element.matches(":hover"))) return;
-        if (active === card && requested) {
-            explicit = true;
-            closeButton.focus({ preventScroll: true });
-            return;
-        }
         const viewport = document.documentElement;
-        let topLimit = 8;
-        let bottomLimit = viewport.clientHeight - 8;
-        if (equipmentWindow) {
-            const windowBounds = equipmentWindow.getBoundingClientRect();
-            const gridBounds = list.getBoundingClientRect();
-            topLimit = Math.max(topLimit, windowBounds.top, gridBounds.top);
-            bottomLimit = Math.min(bottomLimit, windowBounds.bottom, gridBounds.bottom);
-            if (bottomLimit <= topLimit) return;
-        }
+        const grid = card.element.parentElement!;
+        const gridBounds = grid.getBoundingClientRect();
+        const dialogBounds = dialogContent?.getBoundingClientRect() ?? gridBounds;
+        const leftLimit = Math.max(8, dialogBounds.left, gridBounds.left + grid.clientLeft);
+        const rightLimit = Math.min(viewport.clientWidth - 8, dialogBounds.right, gridBounds.left + grid.clientLeft + grid.clientWidth);
+        const topLimit = Math.max(8, dialogBounds.top, gridBounds.top);
+        const bottomLimit = Math.min(viewport.clientHeight - 8, dialogBounds.bottom, gridBounds.bottom);
+        if (rightLimit <= leftLimit || bottomLimit <= topLimit) return;
         dismiss();
         active = card;
-        explicit = requested;
+        preview.toggleAttribute("data-card-hover", !requested);
+        if (requested) preview.removeAttribute("aria-hidden");
+        else preview.setAttribute("aria-hidden", "true");
+        closeButton.hidden = selectButton.hidden = !requested;
         fullText.forEach((field, index) => { field.textContent = card.fields[index].textContent; });
         selectButton.disabled = card.input.disabled;
         selectButton.textContent = counter && card.input.checked ? "Desmarcar" : "Selecionar";
         const { left, top, width } = card.element.getBoundingClientRect();
-        const size = Math.min(viewport.clientWidth - 16, 448, Math.max(width + 32, 288));
+        const size = Math.min(rightLimit - leftLimit, 448, Math.max(width + 32, 288));
         preview.style.width = `${size}px`;
-        preview.style.left = `${Math.max(8, Math.min(left, viewport.clientWidth - size - 8))}px`;
+        preview.style.left = `${Math.max(leftLimit, Math.min(left, rightLimit - size))}px`;
         preview.style.top = `${topLimit}px`;
-        if (equipmentWindow) preview.style.maxHeight = `${bottomLimit - topLimit}px`;
+        preview.style.maxHeight = `${bottomLimit - topLimit}px`;
         preview.showPopover();
         preview.style.top = `${Math.max(topLimit, Math.min(top, bottomLimit - preview.getBoundingClientRect().height))}px`;
         preview.scrollTop = 0;
-        card.more.setAttribute("aria-expanded", "true");
-        if (requested) closeButton.focus({ preventScroll: true });
+        if (requested) {
+            card.more.setAttribute("aria-expanded", "true");
+            closeButton.focus({ preventScroll: true });
+        } else hoverBounds = preview.getBoundingClientRect();
     }
 
     function measure(): void {
@@ -318,40 +323,48 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
         };
         card.element.addEventListener("pointerenter", queuePreview, options);
         card.element.addEventListener("pointermove", queuePreview, options);
-        card.element.addEventListener("pointerleave", event => {
-            if (event.relatedTarget instanceof Node && preview.contains(event.relatedTarget)) return;
-            if (!explicit) dismiss();
-        });
-        card.more.addEventListener("click", () => reveal(card, true));
+        card.element.addEventListener("pointerleave", () => {
+            if (!active) dismiss();
+        }, options);
+        card.more.addEventListener("click", () => reveal(card, true), options);
     }
-    preview.addEventListener("pointerleave", event => {
-        if (!explicit && !(event.relatedTarget instanceof Node && active?.element.contains(event.relatedTarget))) dismiss();
-    });
+    window.addEventListener("pointermove", event => {
+        if (hoverBounds && event.target instanceof Node && !active?.element.contains(event.target) && !overPreview(event)) dismiss();
+    }, options);
+    picker.addEventListener("pointerleave", () => { if (hoverBounds) dismiss(); }, options);
+    picker.addEventListener("wheel", event => {
+        if (!overPreview(event) || event.ctrlKey || !event.deltaY) return;
+        const previous = preview.scrollTop;
+        const scale = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+            : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? preview.clientHeight : 1;
+        preview.scrollTop += event.deltaY * scale;
+        if (preview.scrollTop !== previous) event.preventDefault();
+    }, { ...options, passive: false });
     preview.addEventListener("focusout", event => {
-        if (explicit && event.relatedTarget instanceof Node && !preview.contains(event.relatedTarget)) dismiss();
-    });
-    closeButton.addEventListener("click", () => dismiss(explicit));
+        if (!hoverBounds && event.relatedTarget instanceof Node && !preview.contains(event.relatedTarget)) dismiss();
+    }, options);
+    closeButton.addEventListener("click", () => dismiss(true), options);
     selectButton.addEventListener("click", () => {
         if (!active) return;
         const { input } = active;
         dismiss();
         input.click();
         input.focus({ preventScroll: true });
-    });
+    }, options);
     window.addEventListener("keydown", event => {
         if (event.key !== "Escape" || !active) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        dismiss(explicit);
+        dismiss(!hoverBounds);
     }, { ...options, capture: true });
     window.addEventListener("pointerdown", event => {
         if (active && event.target instanceof Node && !preview.contains(event.target) && !active.more.contains(event.target)) dismiss();
     }, options);
     window.addEventListener("scroll", event => {
-        if ((!explicit || equipmentWindow) && event.target !== preview) dismiss();
+        if (event.target !== preview) dismiss();
     }, { ...options, capture: true });
-    equipmentWindow?.addEventListener("toggle", event => {
-        if (event.target instanceof HTMLDetailsElement && event.target.matches(".builder-gear-slot")) dismiss();
+    dialogContent?.addEventListener("toggle", event => {
+        if (event.target instanceof HTMLDetailsElement) dismiss();
     }, { ...options, capture: true });
     window.addEventListener("resize", () => dismiss(), options);
     const resize = new ResizeObserver(measure);
