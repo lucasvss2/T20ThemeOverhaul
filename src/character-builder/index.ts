@@ -71,8 +71,8 @@ export function setupCharacterBuilder(): void {
     registerStartingMoneyRoll();
     registerAmnesiacAssignment();
     game.settings.register(MODULE_ID, LEVEL_UP_SOUND, { scope: "world", type: String, default: DEFAULT_LEVEL_UP_SOUND, config: false });
-    game.settings.registerMenu?.(MODULE_ID, "characterCreationMenu", { name: "Criador de personagens", label: "Configurar criador", icon: "fa-solid fa-sliders", restricted: true, type: CreationSettingsMenu });
-    registerSkillAction({ id: "t20-character-create", label: "Criar personagem", icon: "fa-solid fa-user-plus", isVisible: () => Boolean(game.user),
+    game.settings.registerMenu?.(MODULE_ID, "characterCreationMenu", { name: "Criador e Level UP!!! (beta)", label: "Configurar criador", icon: "fa-solid fa-sliders", restricted: true, type: CreationSettingsMenu });
+    registerSkillAction({ id: "t20-character-create", label: "Criar personagem (beta)", icon: "fa-solid fa-user-plus", isVisible: () => Boolean(game.user),
         onClick: () => openCharacterCreator().catch(report),
     });
     registerSkillAction({ id: "t20-character-reset-money-roll", label: "Resetar rolagem de dinheiro", icon: "fa-solid fa-rotate-left", isVisible: () => Boolean(game.user?.isGM),

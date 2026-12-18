@@ -5,14 +5,38 @@ import { resolve } from "path";
 // CI/release: leave unset so the build goes to dist/ and the release workflow can zip it.
 const FOUNDRY_OUT = process.env["FOUNDRY_OUT"] ?? "dist";
 
-export default defineConfig({
+const unifiedId = "t20-unified-pilot";
+const unifiedHost = "t20-character-builder-host";
+const nativePack = /(["'])tormenta20\.(basico|racas|classes|poderes|magias|equipamentos(?:-magicos)?|pocoes|parceiros)\1/g;
+
+export default defineConfig(({ mode }) => {
+    const unified = mode === "foundry14";
+    return {
     // publicDir: tudo dentro de `public/` é copiado AS-IS pra outDir/.
     // Usamos pra distribuir assets do módulo (PNGs de textura, ícones).
-    publicDir: resolve(__dirname, "public"),
+    publicDir: unified ? false : resolve(__dirname, "public"),
+    plugins: unified ? [{
+        name: "character-builder-foundry14",
+        enforce: "pre",
+        transform(source, filename) {
+            if (!/[\\/]src[\\/].+\.ts$/.test(filename)) return;
+            return {
+                code: source
+                    .replace('export const SYSTEM_ID = "tormenta20"', `export const SYSTEM_ID = "${unifiedId}"`)
+                    .replace(/(game\.settings\.(?:get|set|register)\(\s*)["']tormenta20["']/g, `$1"${unifiedId}"`)
+                    .replaceAll("systems/tormenta20/", `systems/${unifiedId}/`)
+                    .replaceAll("Compendium.tormenta20.", `Compendium.${unifiedId}.`)
+                    .replaceAll("Compendium.\${MODULE_ID}.", `Compendium.${unifiedId}.builder-`)
+                    .replace(/Compendium\.t20-theme-overhaul\.([\w-]+)\./g, `Compendium.${unifiedId}.builder-$1.`)
+                    .replace(nativePack, `"${unifiedId}.$2"`),
+                map: null,
+            };
+        },
+    }] : [],
     build: {
         lib: {
-            entry: resolve(__dirname, "src/main.ts"),
-            fileName: "main.bundle",
+            entry: resolve(__dirname, unified ? "src/character-builder/portable.ts" : "src/main.ts"),
+            fileName: unified ? "character-builder.bundle" : "main.bundle",
             formats: ["es"],
         },
         outDir: FOUNDRY_OUT,
@@ -23,16 +47,19 @@ export default defineConfig({
         emptyOutDir: false,
         rollupOptions: {
             // All Foundry VTT globals are provided by the host environment
-            external: [],
+            external: unified ? [unifiedHost] : [],
             output: {
                 globals: {},
+                paths: unified ? { [unifiedHost]: "./character-builder-host.mjs" } : {},
             },
         },
         target: "es2022",
     },
     resolve: {
-        alias: {
-            "@": resolve(__dirname, "src"),
-        },
+        alias: [
+            ...(unified ? [{ find: /^@\/socket(?:\/index)?$/, replacement: unifiedHost }] : []),
+            { find: "@", replacement: resolve(__dirname, "src") },
+        ],
     },
+    };
 });

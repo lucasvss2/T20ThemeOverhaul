@@ -98,6 +98,8 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: ${{ steps.version.outputs.tag }}
           generate_release_notes: true
-          files: t20-theme-overhaul.zip
+          files: |
+            t20-theme-overhaul.zip
+            dist/character-builder.bundle.js
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

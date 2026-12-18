@@ -4,7 +4,7 @@
     "description": "Melhorias visuais e mecânicas para Tormenta20 no Foundry VTT",
     "type": "module",
     "scripts": {
-        "build": "vite build",
+        "build": "vite build && vite build --mode foundry14",
         "dev": "vite build --watch",
         "lint": "eslint src",
         "typecheck": "tsc --noEmit",
