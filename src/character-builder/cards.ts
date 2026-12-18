@@ -118,6 +118,7 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
     const type = picker.querySelector<HTMLSelectElement>("[data-card-power-type]");
     const grids = [...picker.querySelectorAll<HTMLElement>(".builder-card-grid")];
     const list = picker.querySelector<HTMLElement>(".builder-benefit-lists") ?? grids[0];
+    const equipmentWindow = picker.parentElement?.matches(".builder-gear-slot") ? picker.closest(".window-content") : null;
     const sections = [...picker.querySelectorAll<HTMLDetailsElement>("[data-benefit-section]")];
     const locked = picker.hasAttribute("data-card-locked");
     const empty = picker.querySelector<HTMLElement>("[data-card-empty]")!;
@@ -206,6 +207,16 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
             closeButton.focus({ preventScroll: true });
             return;
         }
+        const viewport = document.documentElement;
+        let topLimit = 8;
+        let bottomLimit = viewport.clientHeight - 8;
+        if (equipmentWindow) {
+            const windowBounds = equipmentWindow.getBoundingClientRect();
+            const gridBounds = list.getBoundingClientRect();
+            topLimit = Math.max(topLimit, windowBounds.top, gridBounds.top);
+            bottomLimit = Math.min(bottomLimit, windowBounds.bottom, gridBounds.bottom);
+            if (bottomLimit <= topLimit) return;
+        }
         dismiss();
         active = card;
         explicit = requested;
@@ -213,13 +224,13 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
         selectButton.disabled = card.input.disabled;
         selectButton.textContent = counter && card.input.checked ? "Desmarcar" : "Selecionar";
         const { left, top, width } = card.element.getBoundingClientRect();
-        const viewport = document.documentElement;
         const size = Math.min(viewport.clientWidth - 16, 448, Math.max(width + 32, 288));
         preview.style.width = `${size}px`;
         preview.style.left = `${Math.max(8, Math.min(left, viewport.clientWidth - size - 8))}px`;
-        preview.style.top = "8px";
+        preview.style.top = `${topLimit}px`;
+        if (equipmentWindow) preview.style.maxHeight = `${bottomLimit - topLimit}px`;
         preview.showPopover();
-        preview.style.top = `${Math.max(8, Math.min(top, viewport.clientHeight - preview.offsetHeight - 8))}px`;
+        preview.style.top = `${Math.max(topLimit, Math.min(top, bottomLimit - preview.getBoundingClientRect().height))}px`;
         preview.scrollTop = 0;
         card.more.setAttribute("aria-expanded", "true");
         if (requested) closeButton.focus({ preventScroll: true });
@@ -337,7 +348,10 @@ function wirePicker(picker: HTMLElement, restriction?: CardRestriction): () => v
         if (active && event.target instanceof Node && !preview.contains(event.target) && !active.more.contains(event.target)) dismiss();
     }, options);
     window.addEventListener("scroll", event => {
-        if (!explicit && event.target !== preview) dismiss();
+        if ((!explicit || equipmentWindow) && event.target !== preview) dismiss();
+    }, { ...options, capture: true });
+    equipmentWindow?.addEventListener("toggle", event => {
+        if (event.target instanceof HTMLDetailsElement && event.target.matches(".builder-gear-slot")) dismiss();
     }, { ...options, capture: true });
     window.addEventListener("resize", () => dismiss(), options);
     const resize = new ResizeObserver(measure);
