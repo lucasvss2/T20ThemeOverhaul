@@ -23,6 +23,7 @@ export default defineConfig(({ mode }) => {
             return {
                 code: source
                     .replace('export const SYSTEM_ID = "tormenta20"', `export const SYSTEM_ID = "${unifiedId}"`)
+                    .replace(/(?<![\w$.])randomID\b/g, "foundry.utils.randomID")
                     .replace(/(game\.settings\.(?:get|set|register)\(\s*)["']tormenta20["']/g, `$1"${unifiedId}"`)
                     .replaceAll("systems/tormenta20/", `systems/${unifiedId}/`)
                     .replaceAll("Compendium.tormenta20.", `Compendium.${unifiedId}.`)

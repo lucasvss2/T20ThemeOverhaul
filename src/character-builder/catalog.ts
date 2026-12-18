@@ -91,13 +91,29 @@ function makeEntry(uuid: string, name: string, subtype: string, category: string
     return { uuid, name, type: "poder", source, category, subtype, system, data: { name, type: "poder", system, effects } };
 }
 
+function canonicalPackUuid(uuid: string): string {
+    const match = /^Compendium\.(\w[\w-]*\.[\w-]+)\./.exec(uuid);
+    if (!match) return uuid;
+    const native = game as unknown as { packs?: { get?(key: string): Pick<ItemPack, "collection"> | undefined } };
+    const collection = native.packs?.get?.(match[1])?.collection;
+    return collection && collection !== match[1] ? `Compendium.${collection}.${uuid.slice(match[0].length)}` : uuid;
+}
+
+function catalogSystem(system: Record<string, any>): Record<string, any> {
+    if (!Array.isArray(system.grants)) return system;
+    return { ...system, grants: system.grants.map(grant => Array.isArray(grant.choices)
+        ? { ...grant, choices: grant.choices.map((choice: { uuid?: string }) =>
+            typeof choice.uuid === "string" ? { ...choice, uuid: canonicalPackUuid(choice.uuid) } : choice) }
+        : grant) };
+}
+
 function fromIndex(item: PackIndex, uuid: string, label: string): CatalogEntry {
-    const system = item.system ?? {};
+    const system = catalogSystem(item.system ?? {});
     const compendiumSource = item._stats?.compendiumSource ?? item.flags?.core?.sourceId;
     const subtype = String(system.subtipo ?? "");
     const complication = item.type === "poder" && system.tipo === "geral" ? subtype.match(/^complica[çc][ãa]o(?:\s+d[oa]\s+(.+))?$/i) : null;
     return { uuid, name: item.name, type: item.type, source: system.source || label,
-        compendiumSource: typeof compendiumSource === "string" ? compendiumSource : undefined,
+        compendiumSource: typeof compendiumSource === "string" ? canonicalPackUuid(compendiumSource) : undefined,
         subtype: complication ? complication[1] ?? "" : subtype, category: complication ? "complicacao" : system.tipo ?? "", system, flags: item.flags };
 }
 
@@ -146,6 +162,7 @@ export class CharacterCatalog {
             if (group.length < 2) return group;
             const candidates = await Promise.all(group.map(async entry => {
                 const item = await this.resolveItem(entry).then(doc => doc.toObject()).catch(() => undefined);
+                if (item) item.system = catalogSystem(item.system);
                 return { entry, item };
             }));
             return uniqueRaceOptions(candidates, this.entries);
@@ -159,6 +176,7 @@ export class CharacterCatalog {
         if (entry.data) return structuredClone(entry.data);
         const item = await this.resolveItem(entry);
         const source = item.toObject();
+        source.system = catalogSystem(source.system);
         if (entry.type === "magia") {
             source.system.tipo = entry.category;
             source.system.escola = entry.system.escola;
