@@ -28,6 +28,7 @@ import { setupGritoKiai } from "./grito-kiai/index";
 import { setupDisparoSublime } from "./disparo-sublime/index";
 import { setupDeformidade } from "./deformidade/index";
 import { setupTormentaRollData } from "./armamento-aberrante/tormenta-count";
+import { setupExtendedMeleeReach } from "./armamento-aberrante/extended-reach";
 import { setupBriga } from "./briga/index";
 import { setupAreaSpells } from "./area-spells/index";
 import { diagnoseAuras } from "./area-spells/aura-sagrada";
@@ -124,6 +125,7 @@ setupGuardUpgrade();
 // não somava a armadura na Defesa com equipmentSlots ON. Patch no init idem.
 setupNpcEquipadoFix();
 setupTormentaRollData();
+setupExtendedMeleeReach();
 
 // ── Init: sanity checks ───────────────────────────────────────────────────────
 

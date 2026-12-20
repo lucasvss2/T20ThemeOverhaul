@@ -465,7 +465,7 @@ declare interface MeasuredTemplateDocument {
 declare interface FoundryScene {
     name?: string;
     id?: string;
-    grid?: { size?: number; distance?: number };
+    grid?: { size?: number; distance?: number; units?: string };
     templates?: {
         contents?: MeasuredTemplateDocument[];
         get(id: string): MeasuredTemplateDocument | undefined;

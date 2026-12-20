@@ -310,6 +310,13 @@ form.tormenta20.tabbed .traits h3 {
     font-size: 0.62rem !important; letter-spacing: 0.14em !important;
     text-transform: uppercase !important; align-self: center !important; cursor: pointer !important;
 }
+.t20-section-content > div[data-t20-extended-reach] {
+    background: var(--t20-bg-dark);
+}
+.t20-section-content > div[data-t20-extended-reach] > label {
+    color: var(--t20-text-primary) !important;
+    cursor: default !important;
+}
 .t20-section-content > div > a > label:hover,
 .t20-section-content > div > a.config-button:hover > label { color: var(--t20-accent) !important; }
 /* Values, selects, tags on the right column */

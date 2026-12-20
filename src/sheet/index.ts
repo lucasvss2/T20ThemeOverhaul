@@ -1,4 +1,5 @@
 import { MODULE_ID } from "@/constants";
+import { displayExtendedMeleeReach } from "@/armamento-aberrante/extended-reach";
 import { log } from "@/utils/logging";
 import { displayOrganizedInventoryWeight } from "./inventory-weight";
 import SHEET_STYLES from "./sheet.css?inline";
@@ -304,6 +305,7 @@ export function setupSheetRedesign(): void {
         if (!(root instanceof HTMLElement)) return;
         enhanceSheet(root);
         displayOrganizedInventoryWeight(root, app?.actor);
+        displayExtendedMeleeReach(root, app?.actor);
         injectAutoApplyItemButtons(root, app?.actor);
     });
 
