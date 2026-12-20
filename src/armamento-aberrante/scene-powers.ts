@@ -1,5 +1,5 @@
 import { MODULE_ID } from "@/constants";
-import { countOtherTormentaPowers } from "@/armamento-aberrante";
+import { countOtherTormentaPowers } from "./tormenta-count";
 import { normalize } from "@/character-builder/rules";
 import { DUR_FLAG, type DurData } from "@/duration-manager/types";
 import { warn } from "@/utils/logging";
@@ -20,8 +20,8 @@ function scenePower(item: FoundryItem): string | undefined {
     return item.type === "poder" && buffs.has(key) ? key : undefined;
 }
 
-export function tormentaSceneBonus(actor: Pick<FoundryActor, "items">, power: string): number {
-    return 1 + Math.floor(countOtherTormentaPowers(actor.items?.contents ?? [], power) / 2);
+export function tormentaSceneBonus(actor: Pick<FoundryActor, "items" | "effects">, power: string): number {
+    return 1 + Math.floor(countOtherTormentaPowers(actor.items?.contents ?? [], power, actor.effects?.contents) / 2);
 }
 
 function nativeBuffCopies(actor: FoundryActor, item: FoundryItem, key: string) {

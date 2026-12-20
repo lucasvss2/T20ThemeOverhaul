@@ -27,6 +27,7 @@ import { setupKiaiDivino } from "./kiai-divino/index";
 import { setupGritoKiai } from "./grito-kiai/index";
 import { setupDisparoSublime } from "./disparo-sublime/index";
 import { setupDeformidade } from "./deformidade/index";
+import { setupTormentaRollData } from "./armamento-aberrante/tormenta-count";
 import { setupBriga } from "./briga/index";
 import { setupAreaSpells } from "./area-spells/index";
 import { diagnoseAuras } from "./area-spells/aura-sagrada";
@@ -122,6 +123,7 @@ setupGuardUpgrade();
 // Defesa de Ameaças: NPC com armadura `equipado:true` mas `equipado2.slot:0`
 // não somava a armadura na Defesa com equipmentSlots ON. Patch no init idem.
 setupNpcEquipadoFix();
+setupTormentaRollData();
 
 // ── Init: sanity checks ───────────────────────────────────────────────────────
 

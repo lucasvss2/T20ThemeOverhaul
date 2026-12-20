@@ -29,6 +29,8 @@ import { isActiveGM, escHtml } from "@/_shared";
 import { normalizeCondName } from "@/spell-resistance/index";
 import { stepDie } from "@/adamante/index";
 import { registerSkillAction, refreshSkillsMenu } from "@/ui/skills-menu";
+import { countOtherTormentaPowers, type TormentaItem } from "./tormenta-count";
+export { countOtherTormentaPowers, isTormentaPower, tormentaPowerWeight } from "./tormenta-count";
 import {
     ABERRANT_WEAPONS, PROF_ORDER, PROF_LABEL,
     type AberrantWeapon, type WeaponProf,
@@ -42,50 +44,7 @@ const WEAPON_IMG = "icons/magic/nature/root-vine-fire-entangled-hand.webp";
 
 // ── Regra de passos (pura, testável) ──────────────────────────────────────────
 
-interface PoderItem { type?: string; name?: string; system?: { subtipo?: string; description?: { value?: string } } }
-
-/**
- * Cláusula que faz um poder "contar como um poder da Tormenta" mesmo sem ter
- * `subtipo:"Tormenta"`. Ex.: Couraça Rubra/Disforme (Kaijin), Deformidade
- * (Lefou), Linhagem Rubra (+ Aprimorada/Superior), Apoteose Rubra — todos dizem
- * "…conta como um poder da Tormenta…" na descrição. Genérico p/ pegar futuros.
- */
-const TORMENTA_CLAUSE = /cont(a|am|ando)?\s+como\s+(um\s+|dois\s+)?poder(es)?\s+da\s+tormenta/;
-
-/** Descrição do poder sem HTML, normalizada (lower + sem acentos). */
-function powerDescNorm(it: PoderItem): string {
-    const raw = String(it.system?.description?.value ?? "").replace(/<[^>]+>/g, " ");
-    return normalizeCondName(raw);
-}
-
-/** O poder conta como "da Tormenta"? (subtipo OU cláusula na descrição). */
-export function isTormentaPower(it: PoderItem | null | undefined): boolean {
-    if (!it || it.type !== "poder") return false;
-    if (it.system?.subtipo === "Tormenta") return true;
-    return TORMENTA_CLAUSE.test(powerDescNorm(it));
-}
-
-/**
- * Peso de um poder na contagem de "outros poderes da Tormenta":
- *  - 0 se não conta (ou se for o próprio Armamento Aberrante).
- *  - 2 para a Deformidade do Lefou ("cada um desses bônus [em DUAS perícias]
- *    conta como um poder da Tormenta").
- *  - 1 nos demais casos.
- */
-export function tormentaPowerWeight(it: PoderItem, excluded: string | null = POWER_NAME): number {
-    if (!isTormentaPower(it)) return 0;
-    const name = normalizeCondName(it.name ?? "");
-    if (excluded && name.includes(excluded)) return 0;
-    if (name.includes("deformidade")) return 2; // Lefou: dois bônus = dois poderes
-    return 1;
-}
-
-/** Conta OUTROS poderes da Tormenta (subtipo OU cláusula) — exclui o próprio AA. */
-export function countOtherTormentaPowers(items: readonly PoderItem[], excluded: string | null = POWER_NAME): number {
-    let n = 0;
-    for (const it of items) n += tormentaPowerWeight(it, excluded);
-    return n;
-}
+type PoderItem = TormentaItem;
 
 /** Passos de dano = 1 para cada DOIS outros poderes da Tormenta. */
 export function computeDamageSteps(otherTormentaCount: number): number {
@@ -207,7 +166,7 @@ interface ActorLike {
     items?: { contents?: PoderItem[] } | PoderItem[];
     createEmbeddedDocuments?: (t: string, d: object[], c?: object) => Promise<unknown>;
     deleteEmbeddedDocuments?: (t: string, ids: string[], c?: object) => Promise<unknown>;
-    effects?: unknown;
+    effects?: FoundryActor["effects"];
 }
 
 function actorItems(actor: ActorLike): PoderItem[] {
@@ -282,7 +241,7 @@ function renderList(root: HTMLElement, steps: number, filter: string, weapons: A
 
 async function openWeaponPicker(actor: ActorLike, steps: number): Promise<void> {
     ensureStyles();
-    const otherCount = countOtherTormentaPowers(actorItems(actor));
+    const otherCount = countOtherTormentaPowers(actorItems(actor), POWER_NAME, actor.effects?.contents);
     const prof = getActorWeaponProficiencies(actor as ActorProfShape);
     const allowed = ABERRANT_WEAPONS.filter(w => isProficientWith(w, prof));
 
@@ -449,7 +408,7 @@ function onPowerCast(m: MessageLike): void {
     if (now - (castDebounce.get(key) ?? 0) < 2000) return;
     castDebounce.set(key, now);
 
-    const steps = computeDamageSteps(countOtherTormentaPowers(actorItems(actor)));
+    const steps = computeDamageSteps(countOtherTormentaPowers(actorItems(actor), POWER_NAME, actor.effects?.contents));
     void openWeaponPicker(actor, steps);
 }
 

@@ -4,6 +4,8 @@ import {
     getActorWeaponProficiencies, isProficientWith, isTormentaPower, tormentaPowerWeight,
 } from "@/armamento-aberrante/index";
 import { ABERRANT_WEAPONS } from "@/armamento-aberrante/weapons";
+import { patchTormentaRollData } from "@/armamento-aberrante/tormenta-count";
+import { tormentaSceneBonus } from "@/armamento-aberrante/scene-powers";
 
 // passosDano do T20 (3 trilhas) — necessário para steppedWeaponDie.
 beforeAll(() => {
@@ -34,10 +36,10 @@ describe("isTormentaPower + tormentaPowerWeight (cláusula)", () => {
         expect(isTormentaPower(linh)).toBe(true);
         expect(tormentaPowerWeight(cour)).toBe(1);
     });
-    it("Deformidade (Lefou) pesa 2", () => {
+    it("Deformidade (Lefou) preserva duas etiquetas legadas da ficha", () => {
         const def = mkPower("Deformidade", "Lefou", "<p>+2 em duas perícias. Cada um desses bônus conta como um poder da Tormenta.</p>");
         expect(isTormentaPower(def)).toBe(true);
-        expect(tormentaPowerWeight(def)).toBe(2);
+        expect(tormentaPowerWeight({ ...def, system: { ...def.system, rolltags: ["Tormenta", "Tormenta"] } })).toBe(2);
     });
     it("não conta poderes sem subtipo nem cláusula", () => {
         expect(isTormentaPower(mkPower("Ataque Poderoso", "Combate", "<p>+2 de dano.</p>"))).toBe(false);
@@ -66,7 +68,7 @@ describe("countOtherTormentaPowers", () => {
             mkPower("Armamento Aberrante", "Tormenta"),
             mkPower("Olhos Vermelhos", "Tormenta"),
             mkPower("Couraça Rubra", "Kaijin", "<p>conta como um poder da Tormenta</p>"),
-            mkPower("Deformidade", "Lefou", "<p>Cada um desses bônus conta como um poder da Tormenta.</p>"),
+            { ...mkPower("Deformidade", "Lefou"), system: { subtipo: "Lefou", rolltags: ["Tormenta", "Tormenta"] } },
         ];
         expect(countOtherTormentaPowers(items)).toBe(4); // 1 (Olhos) + 1 (Couraça) + 2 (Deformidade)
     });
@@ -77,6 +79,52 @@ describe("countOtherTormentaPowers", () => {
         const items = [mk("Armamento Aberrante", "Tormenta"), mk("Visco Rubro", "Tormenta")];
         expect(countOtherTormentaPowers(items, "visco rubro")).toBe(1);
         expect(countOtherTormentaPowers(items, null)).toBe(2);
+    });
+    it("conta somente o bônus de Luta concedido por Deformidade na ficha do Aller", () => {
+        const deformidade = {
+            ...mkPower("Deformidade", "Lefou", "<p>Cada bônus conta como um poder da Tormenta.</p>"),
+            uuid: "Actor.example.Item.deformidade",
+            effects: { contents: [{
+                origin: "Actor.example.Item.deformidade",
+                disabled: false,
+                flags: { "t20-theme-overhaul": { deformidade: true } },
+                changes: [{ key: "system.pericias.luta.bonus", value: "2" }],
+            }] },
+        };
+        expect(tormentaPowerWeight(deformidade, null)).toBe(1);
+    });
+});
+
+describe("contagem nativa da Tormenta no Foundry", () => {
+    it("inclui Linhagem Rubra Aprimorada e usa os bônus de Deformidade efetivamente aplicados", () => {
+        const direct = ["Carapaça", "Carapaça Corrompida", "Corpo Aberrante", "Empunhadura Rubra",
+            "Membros Extras", "Membros Estendidos", "Visco Rubro"];
+        const items = [...direct.map(name => mkPower(name, "Tormenta")),
+            mkPower("Linhagem Rubra Aprimorada", "Arcanista", "Esta herança conta como um poder da Tormenta."),
+            mkPower("Linhagem Rubra Básica", "Arcanista", "Você recebe um poder da Tormenta."),
+            mkPower("Cria da Tormenta", "Lefou"),
+            { ...mkPower("Deformidade", "Lefou"), uuid: "Actor.a.Item.d",
+                system: { rolltags: ["Tormenta", "Tormenta"] } },
+        ].map((item, index) => ({ id: String(index), ...item }));
+        const effects = [{
+            id: "deformidade", name: "Deformidade — +2 Luta", origin: "Actor.a.Item.d", disabled: false,
+            flags: { "t20-theme-overhaul": { deformidade: true } },
+            update: async () => {}, toObject: () => ({}),
+            changes: [{ key: "system.pericias.luta.bonus", value: "2", mode: 2 }],
+        }];
+        const proto = { getRollData: () => ({ Tormenta: 8, Tormenta2: 3, Nvl5: 2 }) };
+        const actor = { type: "character", items: { contents: items, get: () => null }, effects: { contents: effects } };
+        patchTormentaRollData(proto);
+        expect(proto.getRollData.call(actor)).toEqual({
+            Nvl5: 2, Tormenta: 9, tormenta: 9, Tormenta2: 4, tormenta2: 4,
+            Tormenta3: 2, tormenta3: 2, Tormenta4: 2, tormenta4: 2,
+        });
+        expect(tormentaSceneBonus(actor, "visco rubro")).toBe(5);
+        expect(tormentaSceneBonus(actor, "empunhadura rubra")).toBe(5);
+        expect(countOtherTormentaPowers(items, null, effects)).toBe(9);
+        expect(proto.getRollData.call({ ...actor, type: "npc" })).toEqual({ Tormenta: 8, Tormenta2: 3, Nvl5: 2 });
+        actor.items.contents = items.filter(item => item.name !== "Linhagem Rubra Aprimorada");
+        expect(proto.getRollData.call(actor)).toMatchObject({ Tormenta: 8, Tormenta2: 3, Tormenta4: 1 });
     });
 });
 

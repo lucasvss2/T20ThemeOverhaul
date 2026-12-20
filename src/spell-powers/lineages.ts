@@ -1,6 +1,6 @@
 import { MODULE_ID } from "@/constants";
 import { castingSpellId, registerSpellDiscount, type UpgradeSpell } from "@/_shared/spell-upgrade-discounts";
-import { countOtherTormentaPowers } from "@/armamento-aberrante";
+import { countOtherTormentaPowers } from "@/armamento-aberrante/tormenta-count";
 import { cardPicker, wireCardPickers } from "@/character-builder/cards";
 import { step } from "@/character-builder/dialog";
 import { normalize } from "@/character-builder/rules";
@@ -28,11 +28,11 @@ function permanentSpells(actor: Pick<FoundryActor, "items">): FoundryItem[] {
     return (actor.items?.contents ?? []).filter(isKnownSpell);
 }
 
-function rubyLimit(actor: Pick<FoundryActor, "items">): number {
-    return countOtherTormentaPowers(actor.items?.contents ?? [], null);
+function rubyLimit(actor: Pick<FoundryActor, "items" | "effects">): number {
+    return countOtherTormentaPowers(actor.items?.contents ?? [], null, actor.effects?.contents);
 }
 
-function rubyChoices(actor: Pick<FoundryActor, "items">, power: FoundryItem): string[] {
+function rubyChoices(actor: Pick<FoundryActor, "items" | "effects">, power: FoundryItem): string[] {
     const known = permanentSpells(actor);
     const saved = power.flags?.[MODULE_ID]?.[RUBY_FLAG];
     const legacyNames = (power.effects?.contents ?? []).flatMap(effect => {
