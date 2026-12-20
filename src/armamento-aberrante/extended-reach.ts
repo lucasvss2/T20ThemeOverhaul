@@ -1,5 +1,6 @@
 import { SYSTEM_ID } from "@/constants";
 import { normalize } from "@/character-builder/rules";
+import { COLORS } from "@/theme/tokens";
 import { countOtherTormentaPowers } from "./tormenta-count";
 
 const POWER = "membros estendidos";
@@ -39,7 +40,26 @@ export function displayExtendedMeleeReach(root: HTMLElement, actor?: ReachActor)
     movement.after(row);
 }
 
-interface RangeShape { text?: string; y?: number; height?: number }
+interface RangeShape {
+    text?: string;
+    y?: number;
+    height?: number;
+    geometry?: { graphicsData?: readonly { shape?: { x: number; y: number; radius: number } }[] };
+    clear?(): void;
+    lineStyle?(width: number, color: number, alpha: number): void;
+    drawCircle?(x: number, y: number, radius: number): void;
+}
+
+function outlineMeleeRing(circle: RangeShape): void {
+    const shape = circle.geometry?.graphicsData?.[0]?.shape;
+    if (!shape || !Number.isFinite(shape.radius) || !circle.clear || !circle.lineStyle || !circle.drawCircle) return;
+    const { x, y, radius } = shape;
+    circle.clear();
+    circle.lineStyle(5, Number.parseInt(COLORS.bgDeepest.slice(1), 16), 1);
+    circle.drawCircle(x, y, radius);
+    circle.lineStyle(2.5, Number.parseInt(COLORS.accentBright.slice(1), 16), 1);
+    circle.drawCircle(x, y, radius);
+}
 interface RangeToken {
     actor?: ReachActor | null;
     controlled?: boolean;
@@ -79,6 +99,7 @@ export function patchExtendedRange(
         this._drawRange(distance);
         const shapes = this.T20Ranges.slice(start);
         if (!shapes.length) return;
+        outlineMeleeRing(shapes[0]!);
         const text = shapes.find(shape => typeof shape.text === "string");
         if (text) {
             text.text = `${number.format(distance)} ${unit}\nCorpo a corpo`;

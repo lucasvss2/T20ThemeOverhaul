@@ -312,10 +312,19 @@ form.tormenta20.tabbed .traits h3 {
 }
 .t20-section-content > div[data-t20-extended-reach] {
     background: var(--t20-bg-dark);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr) !important;
 }
 .t20-section-content > div[data-t20-extended-reach] > label {
     color: var(--t20-text-primary) !important;
     cursor: default !important;
+    line-height: 1.35;
+}
+.t20-section-content > div[data-t20-extended-reach] li {
+    display: block !important;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
 }
 .t20-section-content > div > a > label:hover,
 .t20-section-content > div > a.config-button:hover > label { color: var(--t20-accent) !important; }
