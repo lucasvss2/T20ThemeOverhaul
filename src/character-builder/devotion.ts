@@ -170,19 +170,18 @@ export async function chooseDevotionEnergy(catalog: CharacterCatalog, key: strin
 export function chooseDevotion(catalog: CharacterCatalog, available: readonly string[], title: string, selected: string,
     save: (key: string) => void, back = false, close?: string) {
     const allowed = new Set(available);
-    const minorKeys = [...catalog.deities].filter(([, deity]) => deity.minor).map(([key]) => key);
-    const options = [...new Set([...available, ...minorKeys])].map(value => {
+    const options = [...new Set([...available, ...catalog.deities.keys()])].map(value => {
         const deity = catalog.deities.get(value);
         if (!value) return { value, label: "Sem divindade" };
         if (value === SERVE_GOOD) return { value, label: "Servir ao Bem", description: "Sua devoção segue o Código do Herói. Você não recebe poderes concedidos." };
         if (value === PANTHEON) return { value, label: "Panteão", description: "Você cultua o Panteão e usa armas que não derramam sangue. Não recebe poderes concedidos." };
         const card = entryCard({ value, label: deity?.name ?? value, source: deity?.source }, catalog.entries.get(deity?.record ?? ""));
         const minor = deity?.minor;
-        if (!minor) return card;
         const restriction = allowed.has(value) ? undefined
-            : minor.devotees.includes("-") ? "O Guia não permite escolher esta divindade."
-            : !deity.powers.length ? "Poder concedido indisponível nos compêndios acessíveis."
+            : minor?.devotees.includes("-") ? "O Guia não permite escolher esta divindade."
+            : minor && !deity?.powers.length ? "Poder concedido indisponível nos compêndios acessíveis."
             : "Esta divindade não está disponível para as escolhas atuais do personagem.";
+        if (!minor) return { ...card, restriction };
         return { ...card, restriction, description: `Status divino ${minor.status}${minor.energy ? ` · Canalização ${minor.energy}` : ""}\n\nObrigações e Restrições\n${minor.obligations}` };
     });
     let picked = "";

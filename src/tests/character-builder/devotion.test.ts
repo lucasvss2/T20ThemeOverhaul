@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CharacterCatalog, type CatalogEntry } from "@/character-builder/catalog";
-import { actorDevotionGrants, availableDevotions, DEVOTION_GRANT, devotionKey, PANTHEON, SERVE_GOOD, validateDevotion, type DevotionContext } from "@/character-builder/devotion";
+import { actorDevotionGrants, availableDevotions, chooseDevotion, DEVOTION_GRANT, devotionKey, PANTHEON, SERVE_GOOD, validateDevotion, type DevotionContext } from "@/character-builder/devotion";
+import { step } from "@/character-builder/dialog";
 import { MODULE_ID } from "@/constants";
 import { minorDeity } from "@/divindades/minor-catalog";
+
+vi.mock(import("@/character-builder/dialog"), async original => ({
+    ...await original(),
+    step: vi.fn(async () => "closed" as const),
+}));
 
 function catalog() {
     const catalog = new CharacterCatalog();
@@ -21,6 +27,27 @@ const context = (classes: string[], key = "", granted: string[] = []): DevotionC
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Devoção na criação e no Level UP", () => {
+    it("mostra Arsenal em ambos os casos e só permite escolhê-lo quando a classe é elegível", async () => {
+        vi.stubGlobal("game", { actors: { contents: [] } });
+        const book = catalog();
+        const mockedStep = vi.mocked(step);
+        const save = vi.fn();
+        const attempt = new FormData();
+        attempt.set("deity", "arsenal");
+
+        for (const [className, eligible] of [["Paladino", false], ["Guerreiro", true]] as const) {
+            save.mockClear();
+            await chooseDevotion(book, availableDevotions(book, context([className])), "Criar personagem", "", save);
+            const options = mockedStep.mock.lastCall![0];
+            const arsenal = options.content.match(/<input[^>]*value="arsenal"[^>]*>/)?.[0];
+            expect(arsenal).toBeDefined();
+            expect(arsenal!.includes(" disabled")).toBe(!eligible);
+            options.save!(attempt);
+            expect(options.validate!(attempt) === undefined).toBe(eligible);
+            expect(save).toHaveBeenCalledTimes(eligible ? 1 : 0);
+        }
+    });
+
     it("restringe Druida e Ermitão independentemente da raça", () => {
         vi.stubGlobal("game", { actors: { contents: [] } });
         for (const name of ["Druida", "Ermitão"]) {
