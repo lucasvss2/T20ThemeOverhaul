@@ -55,6 +55,36 @@ describe("Devoção na criação e no Level UP", () => {
         }
     });
 
+    it("com Divindade livre, oferece qualquer divindade do catálogo a todas as raças e classes", () => {
+        const otherPaladin = { id: "other", type: "character", system: { detalhes: { divindade: "Beluhga" } },
+            items: { contents: [{ name: "Paladino", type: "classe" }] } };
+        vi.stubGlobal("game", { actors: { contents: [otherPaladin] } });
+        const book = catalog();
+        const unlisted = minorDeity("Escamandra")!;
+        const key = devotionKey(unlisted.name);
+        book.deities.set(key, { name: unlisted.name, source: "Teste", minor: unlisted, powers: [] });
+        const free = (names: string[]) => ({ ...context(names), race: "Osteon", freeDevotion: true });
+
+        for (const name of ["Paladino", "Druida", "Clérigo", "Usurpador", "Ladino"]) {
+            expect(availableDevotions(book, free([name]))).toEqual(expect.arrayContaining([...book.deities.keys()]));
+        }
+        expect(availableDevotions(book, { ...free(["Paladino"]), freeDevotion: false })).not.toContain(key);
+        expect(validateDevotion(book, free(["Paladino"]), { key, granted: [] })).toBe(true);
+        expect(validateDevotion(book, free(["Paladino"]), { key: "arsenal", granted: ["arsenal:1"] })).toBe(false);
+        expect(validateDevotion(book, free(["Paladino"]), { key: "arsenal", granted: ["arsenal:1", "arsenal:2"] })).toBe(true);
+        expect(validateDevotion(book, free(["Paladino"]), { key: "", granted: [] })).toBe(false);
+    });
+
+    it("com Divindade livre, mantém o patrono ao fazer multiclasse e valida o novo poder concedido", () => {
+        const book = catalog();
+        const prior = { ...context(["Guerreiro"], "arsenal", ["arsenal:1"]), freeDevotion: true };
+        const choice = { key: "arsenal", granted: ["arsenal:1", "arsenal:2"] };
+
+        expect(availableDevotions(book, prior, "Paladino")).toEqual(["arsenal"]);
+        expect(validateDevotion(book, prior, choice, "Paladino")).toBe(true);
+        expect(validateDevotion(book, { ...prior, freeDevotion: false }, choice, "Paladino")).toBe(false);
+    });
+
     it("oferece opções próprias para Paladino, Santo, Clérigo e Usurpador", () => {
         vi.stubGlobal("game", { actors: { contents: [] } });
         expect(availableDevotions(catalog(), context(["Paladino"]))).toEqual([SERVE_GOOD, "khalmyr", "valkaria", "cette", "beluhga"]);

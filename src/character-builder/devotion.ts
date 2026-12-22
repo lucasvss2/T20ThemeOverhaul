@@ -31,7 +31,7 @@ const isUsurper = (name: string) => normalize(name) === "usurpador";
 
 export type DevotionEnergy = "positiva" | "negativa";
 export interface DevotionChoice { key: string; granted: string[]; energy?: DevotionEnergy }
-export interface DevotionContext extends DevotionChoice { race: string; classes: readonly string[]; actorId?: string }
+export interface DevotionContext extends DevotionChoice { race: string; classes: readonly string[]; actorId?: string; freeDevotion?: boolean }
 
 export function devotionKey(value: string): string {
     const key = normalize(value);
@@ -67,11 +67,12 @@ function minorPaladinTaken(key: string, actorId?: string): boolean {
 function devotionFits(catalog: CharacterCatalog, key: string, context: DevotionContext, classes: readonly string[]): boolean {
     const faithful = classes.filter(isDivineClass);
     if (!key) return !faithful.length;
-    if (classes.some(isUsurper)) return false;
+    if (!context.freeDevotion && classes.some(isUsurper)) return false;
     if (key === SERVE_GOOD) return faithful.length > 0 && faithful.every(name => normalize(name) === "paladino");
     if (key === PANTHEON) return faithful.length > 0 && faithful.every(name => faithRole(name) === "clerigo");
     const deity = catalog.deities.get(key);
     if (!deity) return false;
+    if (context.freeDevotion) return true;
     const ancestry = normalize(context.race).split(/\s+-\s+|\s*\(/)[0];
     const halfElf = ancestry === "meio-elfo";
     if (deity.minor) {
@@ -93,11 +94,11 @@ function devotionFits(catalog: CharacterCatalog, key: string, context: DevotionC
 
 export function availableDevotions(catalog: CharacterCatalog, context: DevotionContext, nextClass?: string): string[] {
     const classes = [...context.classes, ...(nextClass ? [nextClass] : [])];
-    if (classes.some(isUsurper) && (context.key || classes.some(isDivineClass))) return [];
+    if (!context.freeDevotion && classes.some(isUsurper) && (context.key || classes.some(isDivineClass))) return [];
     if (context.key && (!classes.some(isDivineClass) || devotionFits(catalog, context.key, context, classes))) return [context.key];
     return ["", SERVE_GOOD, PANTHEON, ...catalog.deities.keys()].filter(key => {
         const deity = catalog.deities.get(key);
-        return (!deity?.minor || deity.powers.length > 0) && devotionFits(catalog, key, context, classes);
+        return (context.freeDevotion || !deity?.minor || deity.powers.length > 0) && devotionFits(catalog, key, context, classes);
     });
 }
 
@@ -227,7 +228,7 @@ export async function devotionItemSource(catalog: CharacterCatalog, key: string,
     const item: ItemSource = deity?.record ? await catalog.item(deity.record) : { name, type: "poder", system: { tipo: "geral", subtipo: "Divindade", source } };
     const minor = deity?.minor;
     item.name = name;
-    item.system.description = { value: minor ? `<p>Status divino ${minor.status}. Um poder concedido. Magias divinas até o ${minor.status}º círculo.</p>
+    item.system.description = { value: minor ? `<p>Status divino ${minor.status}. ${deity.powers.length ? "Um poder concedido." : "Nenhum poder concedido disponível."} Magias divinas até o ${minor.status}º círculo.</p>
         <p><strong>Obrigações e Restrições.</strong> ${escapeHtml(minor.obligations)}</p>
         ${minor.energy ? `<p>Canalização · ${energy ?? minor.energy}.</p>` : ""}
         ${key === "cette" ? "<p>Símbolo sagrado. Flecha com folhas verdes. Arma preferida. Arco longo.</p>" : ""}`

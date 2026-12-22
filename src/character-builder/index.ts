@@ -38,12 +38,14 @@ class CreationSettingsMenu extends foundry.applications.api.ApplicationV2 {
             content: `${numberField("maxBase", "Nível máximo de criação", next.maxBase, 1, MAX_LEVEL)}
                 <label>Multiplicador do dinheiro inicial<input name="startingMoneyMultiplier" type="number" min="0" step="any" required value="${next.startingMoneyMultiplier}"></label>
                 ${select("attributeMethod", "Método de atributos", [{ value: "points", label: "Pontos" }, { value: "rolls", label: "Dados" }], next.attributeMethod, { required: true })}
-                <div class="builder-options"><label><input name="variedAges" type="checkbox"${next.variedAges ? " checked" : ""}> Idades Variadas</label>
+                <div class="builder-options builder-world-rules"><label><input name="variedAges" type="checkbox"${next.variedAges ? " checked" : ""}> Idades Variadas</label>
                 <label><input name="epic" type="checkbox"${epic ? " checked" : ""}> Defesa Épica</label>
-                <label><input name="complications" type="checkbox"${next.complications ? " checked" : ""}> Complicações</label></div>
+                <label><input name="complications" type="checkbox"${next.complications ? " checked" : ""}> Complicações</label>
+                <label><input name="freeDevotion" type="checkbox"${next.freeDevotion ? " checked" : ""}> Divindade livre</label></div>
                 <label>Som de Level UP!!!<input name="sound" type="text" value="${escapeHtml(sound)}" placeholder="Caminho de áudio nos dados do Foundry"></label>`,
             save(data) {
                 next.maxBase = Number(value(data, "maxBase")); next.variedAges = data.has("variedAges"); next.complications = data.has("complications");
+                next.freeDevotion = data.has("freeDevotion");
                 next.attributeMethod = value(data, "attributeMethod") === "rolls" ? "rolls" : "points";
                 next.startingMoneyMultiplier = Number(value(data, "startingMoneyMultiplier"));
                 epic = data.has("epic"); sound = value(data, "sound").trim();

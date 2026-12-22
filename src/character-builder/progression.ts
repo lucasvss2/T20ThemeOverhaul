@@ -6,7 +6,7 @@ import { chooseLevel, entryOptions, learnedSpellTradition, levelAcquisitionConte
 import { checkboxes, ensureBuilderStyles, step } from "./dialog";
 import { ageBand, ATTRIBUTE_KEYS, ATTRIBUTES, canAdvanceClass, classCanCastSpells, MAX_LEVEL, normalize, resourceAfterAdvance, spellAllowance, spellcastingAttribute } from "./rules";
 import { GOLEM_SACRED_SPELL } from "./golem-builder";
-import { embedCharacterItems, previewCharacter, type CharacterActor } from "./create";
+import { creationSettings, embedCharacterItems, previewCharacter, type CharacterActor } from "./create";
 import { CHARACTER_SCHOOLS_FLAG, MAGIMARCIAL_SCHOOLS_FLAG, validSchools } from "./spell-schools";
 import { getDivindadeFlag, isNimbDevotionEffect, nimbDevotionEffect } from "@/divindades";
 import { CLASS_DECISIONS_FLAG, classDecisionTraining, decisionData, type ClassDecisions } from "./class-decisions";
@@ -168,7 +168,7 @@ function progressionDevotion(actor: CharacterActor, catalog: CharacterCatalog) {
     const energy = actor.flags?.[MODULE_ID]?.[DEVOTION_ENERGY];
     return { key, grants, granted: [...grants.keys()], energy: validDevotionEnergy(energy) ? energy : undefined,
         race: details?.raca || actor.items?.contents.find(item => item.type === "race")?.name || "",
-        classes: classItems(actor).map(item => item.name), actorId: actor.id };
+        classes: classItems(actor).map(item => item.name), actorId: actor.id, freeDevotion: creationSettings().freeDevotion };
 }
 
 function itemId(seed: string, number: number): string {

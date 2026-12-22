@@ -46,8 +46,8 @@ import { acquisitionKind, acquisitionSteps, catalogSpell, configureAcquisition, 
 import { appendMinorSpells } from "@/divindades/minor-grants";
 
 export const CREATION_SETTING = "characterCreation";
-export interface CreationSettings { maxBase: number; variedAges: boolean; complications: boolean; attributeMethod: AttributeMethod; startingMoneyMultiplier: number }
-export const CREATION_DEFAULTS: CreationSettings = { maxBase: 1, variedAges: false, complications: false, attributeMethod: "points", startingMoneyMultiplier: 1 };
+export interface CreationSettings { maxBase: number; variedAges: boolean; complications: boolean; freeDevotion: boolean; attributeMethod: AttributeMethod; startingMoneyMultiplier: number }
+export const CREATION_DEFAULTS: CreationSettings = { maxBase: 1, variedAges: false, complications: false, freeDevotion: false, attributeMethod: "points", startingMoneyMultiplier: 1 };
 const skills: Option[] = [...T20_SKILLS, { key: "ofic", label: "Ofício" }].map(skill => ({ value: skill.key, label: skill.label }));
 const attributes = ATTRIBUTE_KEYS.map(key => ({ value: key, label: ATTRIBUTES[key] }));
 const HERANCA_EXTRA = "builder:heranca-extra";
@@ -81,7 +81,7 @@ export function canCreateCharacter(): boolean {
 export function creationSettings(): CreationSettings {
     const stored = game.settings.get(MODULE_ID, CREATION_SETTING) as Partial<CreationSettings> | undefined;
     const multiplier = stored?.startingMoneyMultiplier ?? CREATION_DEFAULTS.startingMoneyMultiplier;
-    return { ...CREATION_DEFAULTS, ...stored, attributeMethod: stored?.attributeMethod === "rolls" ? "rolls" : "points",
+    return { ...CREATION_DEFAULTS, ...stored, freeDevotion: stored?.freeDevotion === true, attributeMethod: stored?.attributeMethod === "rolls" ? "rolls" : "points",
         startingMoneyMultiplier: multiplier >= 0 && Number.isSafeInteger(startingFunds(MAX_LEVEL, 0, multiplier)) ? multiplier : CREATION_DEFAULTS.startingMoneyMultiplier };
 }
 
@@ -377,7 +377,7 @@ function initialSteps(catalog: CharacterCatalog, draft: Draft, settings: Creatio
             }), back);
         } },
         { show: back => chooseDevotion(catalog,
-            availableDevotions(catalog, { key: "", granted: [], race: race().name, classes: [klass().name] }),
+            availableDevotions(catalog, { key: "", granted: [], race: race().name, classes: [klass().name], freeDevotion: settings.freeDevotion }),
             "Criar personagem", draft.deity, key => {
                 if (key !== draft.deity) { draft.granted = []; draft.devotionEnergy = undefined; }
                 draft.deity = key;
@@ -865,7 +865,8 @@ export async function openCharacterCreator(): Promise<void> {
         if (action === "next") {
             if (!canCreateCharacter() || JSON.stringify(creationSettings()) !== JSON.stringify(settings)
                 || epicDefense !== game.settings.get("tormenta20", "progressiveDefense")) throw new Error("As permissões ou regras mudaram durante a criação. Revise suas escolhas com a configuração atual.");
-            if (!validateDevotion(catalog, { key: "", granted: [], race: race.name, classes: [...plans.keys()].map(id => catalog.entries.get(id)!.name) },
+            if (!validateDevotion(catalog, { key: "", granted: [], race: race.name, classes: [...plans.keys()].map(id => catalog.entries.get(id)!.name),
+                freeDevotion: settings.freeDevotion },
                 { key: working.deity, granted: working.granted, energy: working.devotionEnergy })) throw new Error("A devoção deixou de estar disponível para uma das classes escolhidas.");
             const save = async () => {
                 const persist = () => persistCharacter(assembly, working, trained);
@@ -1120,7 +1121,7 @@ async function planCreation(catalog: CharacterCatalog, draft: Draft, settings: C
             && !acquiredSpells().some(entry => entry.uuid === pick.spellId)).map(pick => pick.spellId) : undefined,
         necromancy: { total: necromancy.length, necromancy: acquisitionContext().spells.filter(spell => spell.school === "nec" && spellClasses.get(spell.id) === "necromante").length },
         ...(preselected ? {} : { devotion: { key: draft.deity, granted: draft.granted, energy: draft.devotionEnergy, race: race.name,
-            classes: [...classCounts.keys()].map(id => catalog.entries.get(id)!.name) } }),
+            classes: [...classCounts.keys()].map(id => catalog.entries.get(id)!.name), freeDevotion: settings.freeDevotion } }),
         });
     };
     if (spellAllowance(initial.name, 1) || normalize(initial.name) === "arcanista") {
