@@ -61,6 +61,7 @@ import { setupAjustadaFix } from "./t20-fixes/ajustada-upgrade";
 import { setupPoderosoUpgrade } from "./t20-fixes/poderoso-upgrade";
 import { setupEnergeticoUpgrade } from "./t20-fixes/energetico-upgrade";
 import { setupNpcEquipadoFix } from "./t20-fixes/npc-equipado";
+import { setupBackpackCapacityRule } from "./t20-fixes/backpack-capacity";
 import { setupNpcCombat } from "./npc-combat";
 import { setupNpcNecromancy } from "./npc-necromancy";
 import { setupEssenciaMana } from "./essencia-mana/index";
@@ -124,6 +125,7 @@ setupGuardUpgrade();
 // Defesa de Ameaças: NPC com armadura `equipado:true` mas `equipado2.slot:0`
 // não somava a armadura na Defesa com equipmentSlots ON. Patch no init idem.
 setupNpcEquipadoFix();
+setupBackpackCapacityRule();
 setupTormentaRollData();
 setupExtendedMeleeReach();
 

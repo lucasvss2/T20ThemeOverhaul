@@ -231,6 +231,7 @@ declare interface SettingConfig {
         | ArrayConstructor;
     default: unknown;
     choices?: Record<string, string>;
+    requiresReload?: boolean;
     onChange?: (value: unknown) => void;
 }
 
