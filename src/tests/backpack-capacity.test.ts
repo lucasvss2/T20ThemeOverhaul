@@ -4,11 +4,12 @@ import { setupBackpackCapacityRule } from "@/t20-fixes/backpack-capacity";
 const capacity = { key: "system.attributes.carga.bonus", mode: 2, value: "2" };
 
 class TransferredEffect {
-    transfer = true;
+    transfer = false;
     changes = [capacity];
     item = {
         uuid: "Actor.character.Item.backpack", name: "Mochila de Aventureiro", type: "equipamento",
         system: { carregado: true, qtd: 1 },
+        effects: [{ transfer: true, changes: [capacity] }],
     };
     parent = {
         documentName: "Actor",
@@ -54,6 +55,7 @@ describe("Mochilas sem equipar no Foundry 13", () => {
             const effect = start(true);
             effect.item.name = name;
             effect.changes = [{ ...capacity, value: String(spaces) }];
+            effect.item.effects[0].changes = effect.changes;
             expect(effect.appliedCapacity).toBe(spaces);
             effect.equipped = true;
             expect(effect.appliedCapacity).toBe(spaces);
@@ -89,6 +91,14 @@ describe("Mochilas sem equipar no Foundry 13", () => {
         expect(effect.appliedCapacity).toBe(0);
         effect.item.system.carregado = true;
         effect.item.system.qtd = 0;
+        expect(effect.appliedCapacity).toBe(0);
+    });
+
+    it("usa a transferência no item original mesmo com transfer false na cópia no ator", () => {
+        const effect = start(true);
+        expect(effect.transfer).toBe(false);
+        expect(effect.appliedCapacity).toBe(2);
+        effect.item.effects[0].transfer = false;
         expect(effect.appliedCapacity).toBe(0);
     });
 });

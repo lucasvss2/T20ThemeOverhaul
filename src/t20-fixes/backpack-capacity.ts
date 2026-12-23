@@ -5,16 +5,18 @@ const setting = "backpackCapacityWithoutEquipping";
 const capacityKey = "system.attributes.carga.bonus";
 const addMode = 2;
 
+type EffectChange = { key: string; mode: number; value: string };
+
 interface BackpackItem {
     uuid: string;
     name: string;
     type: string;
     system: { carregado?: boolean; qtd?: number };
+    effects?: { some(test: (effect: { transfer: boolean; changes: readonly EffectChange[] }) => boolean): boolean };
 }
 
 interface CapacityEffect {
-    transfer: boolean;
-    changes: readonly { key: string; mode: number; value: string }[];
+    changes: readonly EffectChange[];
     origin: string | null;
     parent: {
         documentName: string;
@@ -22,19 +24,22 @@ interface CapacityEffect {
     };
 }
 
-function isCarriedBackpackCapacity(effect: CapacityEffect): boolean {
-    if (effect.parent.documentName !== "Actor" || !effect.transfer || effect.changes.length !== 1) return false;
-
-    const [change] = effect.changes;
-    if (change.key !== capacityKey || change.mode !== addMode) return false;
+function isCapacityBonus(changes: readonly EffectChange[]): boolean {
+    const [change] = changes;
+    if (changes.length !== 1 || change.key !== capacityKey || change.mode !== addMode) return false;
     const bonus = Number(change.value);
-    if (!Number.isFinite(bonus) || bonus <= 0) return false;
+    return Number.isFinite(bonus) && bonus > 0;
+}
 
-    // No v13, o efeito transferido fica no ator e aponta para o item pelo origin.
+function isCarriedBackpackCapacity(effect: CapacityEffect): boolean {
+    if (effect.parent.documentName !== "Actor" || !isCapacityBonus(effect.changes)) return false;
+
+    // O Foundry 13 grava transfer=false na cópia do ator. O origin aponta para o item que possui o efeito transferível.
     const itemId = effect.origin?.split(".").at(-1);
     const item = itemId ? effect.parent.items?.get(itemId) : undefined;
     return item?.type === "equipamento" && item.uuid === effect.origin && /^mochila(?:$|[\s-])/i.test(item.name.trim()) &&
-        item.system.carregado === true && (item.system.qtd ?? 0) > 0;
+        item.system.carregado === true && (item.system.qtd ?? 0) > 0 &&
+        item.effects?.some(source => source.transfer && isCapacityBonus(source.changes)) === true;
 }
 
 export function setupBackpackCapacityRule(): void {
