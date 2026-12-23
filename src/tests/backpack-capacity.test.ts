@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setupBackpackCapacityRule } from "@/t20-fixes/backpack-capacity";
 
 const capacity = { key: "system.attributes.carga.bonus", mode: 2, value: "2" };
+const frameOverride = { ...capacity, mode: 5, value: "6" };
 
 class TransferredEffect {
     transfer = false;
+    name = "Mochila de Aventureiro";
     changes = [capacity];
     item = {
         uuid: "Actor.character.Item.backpack", name: "Mochila de Aventureiro", type: "equipamento",
@@ -14,15 +16,19 @@ class TransferredEffect {
     parent = {
         documentName: "Actor",
         items: new Map([["backpack", this.item]]),
+        effects: [this as TransferredEffect],
     };
     origin = "Actor.character.Item.backpack";
     equipped = false;
     disabled = false;
 
     get isSuppressedUnnequipped() { return !this.equipped; }
+    get active() { return !this.disabled && !this.isSuppressedUnnequipped; }
     get appliedCapacity() {
-        return this.disabled || this.isSuppressedUnnequipped ? 0 : Number(this.changes[0].value);
+        return this.active ? Number(this.changes[0].value) : 0;
     }
+
+    apply(_actor: TransferredEffect["parent"], change: typeof capacity) { return { [change.key]: change }; }
 }
 
 function start(enabled: boolean) {
@@ -38,6 +44,24 @@ function start(enabled: boolean) {
     expect(register).toHaveBeenCalledWith("t20-theme-overhaul", "backpackCapacityWithoutEquipping",
         expect.objectContaining({ scope: "world", default: false, requiresReload: true }));
     return new Effect();
+}
+
+function addFrame(backpack: TransferredEffect, id = "frame"): TransferredEffect {
+    const Effect = backpack.constructor as new () => TransferredEffect;
+    const frame = new Effect();
+    frame.name = frame.item.name = "Armação para Mochila";
+    frame.item.type = "tesouro";
+    frame.origin = frame.item.uuid = `Actor.character.Item.${id}`;
+    frame.equipped = true; // Tesouros não são suprimidos por equipamento no sistema.
+    frame.changes = [frameOverride];
+    frame.parent = backpack.parent;
+    frame.parent.items.set(id, frame.item);
+    frame.parent.effects.push(frame);
+    return frame;
+}
+
+function applyFrame(frame: TransferredEffect) {
+    return frame.apply(frame.parent, frameOverride);
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -100,5 +124,44 @@ describe("Mochilas sem equipar no Foundry 13", () => {
         expect(effect.appliedCapacity).toBe(2);
         effect.item.effects[0].transfer = false;
         expect(effect.appliedCapacity).toBe(0);
+    });
+});
+
+describe("Armação para Mochila no Foundry 13", () => {
+    it("exige a Mochila de Aventureiro ativa e preserva o original para outros efeitos", () => {
+        const backpack = start(false);
+        const frame = addFrame(backpack);
+        expect(applyFrame(frame)).toEqual({});
+        backpack.equipped = true;
+        expect(applyFrame(frame)).toEqual({ [capacity.key]: { ...capacity, value: "4" } });
+        expect(frameOverride).toEqual({ ...capacity, mode: 5, value: "6" });
+        expect(backpack.apply(backpack.parent, frameOverride)).toEqual({ [capacity.key]: frameOverride });
+        backpack.item.name = "Mochila de Carga";
+        expect(applyFrame(frame)).toEqual({});
+    });
+
+    it("aceita a mochila carregada pela regra opcional e desliga ao perder o efeito ou a origem", () => {
+        const backpack = start(true);
+        const frame = addFrame(backpack);
+        expect(applyFrame(frame)).toEqual({ [capacity.key]: { ...capacity, value: "4" } });
+        backpack.disabled = true;
+        expect(applyFrame(frame)).toEqual({});
+        backpack.disabled = false;
+        backpack.item.system.carregado = false;
+        expect(applyFrame(frame)).toEqual({});
+        backpack.item.system.carregado = true;
+        frame.parent.items.delete("frame");
+        expect(applyFrame(frame)).toEqual({});
+    });
+
+    it("aplica uma única armação carregada e ignora a repetição ou a armação guardada", () => {
+        const backpack = start(true);
+        const first = addFrame(backpack);
+        const second = addFrame(backpack, "another-frame");
+        expect(applyFrame(first)).toEqual({ [capacity.key]: { ...capacity, value: "4" } });
+        expect(applyFrame(second)).toEqual({});
+        first.item.system.carregado = false;
+        expect(applyFrame(first)).toEqual({});
+        expect(applyFrame(second)).toEqual({ [capacity.key]: { ...capacity, value: "4" } });
     });
 });
